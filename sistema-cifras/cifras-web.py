@@ -743,6 +743,11 @@ PAGINA_PRINCIPAL = """<!doctype html><html lang="pt-BR"><head><meta charset="utf
 <p class="dica">Ajustes da tela do Raspberry e do pedal. Mude o que quiser e toque em <b>Aplicar</b>:
 a tela atualiza sozinha em poucos segundos (a cifra aberta continua aberta).</p>
 <div id="ajLista"><p>Carregando...</p></div>
+<div class="cartao"><h2>Raspberry</h2>
+<p class="dica">Desligue por aqui antes de tirar da tomada: evita estragar o cartão SD.</p>
+<p id="sisMsg" class="msg" hidden></p>
+<div class="botoes"><button class="perigo" id="sisDesligar">Desligar o Raspberry</button><button class="sec" id="sisReiniciar">Reiniciar</button></div>
+</div>
 <div class="acoes">
 <p id="ajMsg" class="msg" hidden></p>
 <div class="botoes"><button id="ajAplicar" disabled>Aplicar</button><button class="sec" id="ajDesfazer" disabled>Desfazer alterações</button><button class="perigo" id="ajPadrao">Restaurar padrões</button></div>
@@ -1023,6 +1028,29 @@ $('ajPadrao').onclick = function(){
   ajMarcar();
   if (ajPendentes().length) ajAplicar(); else ajMsg('Já está tudo no padrão.', true);
 };
+/* ---------- Desligar / reiniciar ---------- */
+async function sistema(acao){
+  var desligar = acao === 'desligar';
+  if (!confirm(desligar ? 'Desligar o Raspberry agora? Para ligar de novo, tire da tomada e coloque de volta.'
+                        : 'Reiniciar o Raspberry agora? A página volta em cerca de 1 minuto.')) return;
+  $('sisDesligar').disabled = true; $('sisReiniciar').disabled = true;
+  var p = $('sisMsg');
+  try {
+    var r = await api('/api/sistema/' + acao, {method: 'POST'});
+    if (!r.ok) throw new Error(await r.text());
+    p.className = 'msg ok';
+    p.textContent = desligar ? 'Desligando... Espere uns 20 segundos (a luz verde do Raspberry para de piscar) e pode tirar da tomada.'
+                             : 'Reiniciando... Reconecte no Wi-Fi e recarregue a página em cerca de 1 minuto.';
+  } catch (e) {
+    if (e.message === 'login') return;
+    p.className = 'msg erro'; p.textContent = 'Falha ao falar com o Raspberry.';
+    $('sisDesligar').disabled = false; $('sisReiniciar').disabled = false;
+  }
+  p.hidden = false;
+}
+$('sisDesligar').onclick = function(){ sistema('desligar'); };
+$('sisReiniciar').onclick = function(){ sistema('reiniciar'); };
+
 window.addEventListener('beforeunload', function(e){
   if (ajPendentes().length) { e.preventDefault(); e.returnValue = ''; }
 });
@@ -1185,6 +1213,19 @@ class Handler(BaseHTTPRequestHandler):
             except OSError as e:
                 return self.responder(500, "erro ao salvar: %s" % e, "text/plain; charset=utf-8")
             return self.responder(200, self.json_ajustes(), "application/json")
+
+        if rota in ("/api/sistema/desligar", "/api/sistema/reiniciar"):
+            comando = "poweroff" if rota.endswith("desligar") else "reboot"
+
+            def executar():
+                time.sleep(1.5)  # da tempo da resposta chegar no celular
+                try:
+                    os.sync()
+                except AttributeError:
+                    pass
+                _rodar(["systemctl", comando], 30)
+            threading.Thread(target=executar, daemon=True).start()
+            return self.responder(200, "ok", "text/plain; charset=utf-8")
 
         if rota.startswith("/api/bt/"):
             acao = rota[len("/api/bt/"):]
