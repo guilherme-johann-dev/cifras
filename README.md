@@ -94,6 +94,9 @@ Para voltar, digite `cifras` no terminal (ou reinicie).
 **Pela página web (recomendado):** no celular/PC, conecte no Wi‑Fi **Cifras** e acesse
 **http://10.42.0.1** (o rodapé da lista mostra a rede e o endereço), entre com usuário e senha
 e envie os `.txt` na aba **Músicas**. A lista do monitor atualiza sozinha.
+Para corrigir uma cifra, toque em **Editar** ao lado dela (ou dentro dela, ao ver): dá para mudar o
+texto e o nome e tocar em **Salvar** (Ctrl+S no PC). **Escrever uma cifra nova** cria uma cifra do zero.
+Se a cifra estiver aberta no monitor, volte para a lista e abra de novo para ver a mudança.
 Se o celular disser que a rede não tem internet, escolha **manter conectado**
 (e, se precisar, desligue os dados móveis).
 Trocar a senha da página: `sudo python3 /opt/cifras/cifras-web.py --definir-senha`.

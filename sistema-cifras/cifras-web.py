@@ -885,6 +885,15 @@ header{flex-wrap:wrap;gap:8px}
 .form label.check{display:flex;align-items:center;gap:8px;margin:10px 0}
 .form .botoes{margin-top:12px}
 .acoes{position:sticky;bottom:0;background:#000;padding:12px 0;border-top:1px solid #333;margin-top:4px}
+.novo{margin-top:10px;width:100%}
+#editor{display:none;flex-direction:column;height:92vh}
+#editor[open]{display:flex}
+#editor .topo input{flex:1;min-width:0;padding:8px 10px}
+#editor textarea{flex:1;width:100%;margin:0;padding:12px 14px;border:0;resize:none;background:#000;color:#fff;
+  font:15px/1.35 ui-monospace,Consolas,"DejaVu Sans Mono",monospace;white-space:pre;overflow:auto;outline:none;tab-size:4}
+#editor .rodape{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 14px;border-top:1px solid #333}
+#editor .rodape .msg{flex:1;margin:0;min-width:180px}
+#editor .rodape .dica{flex:1;min-width:180px}
 """
 
 PAGINA_LOGIN = """<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
@@ -960,11 +969,17 @@ Se não conectar, toque em <b>Esquecer</b>, coloque o pedal em pareamento de nov
 <main id="cifras">
 <label id="zona" class="zona"><input type="file" id="arq" multiple accept=".txt,text/plain" hidden>
 <b>Toque para escolher arquivos .txt</b><span>ou arraste e solte aqui (pode ser vários)</span></label>
+<button class="sec novo" id="novaCifra">Escrever uma cifra nova</button>
 <div id="msgs"></div>
 <div class="barra"><input id="busca" type="search" placeholder="Buscar cifra..."><span id="total"></span></div>
 <ul id="lista"></ul>
 </main>
-<dialog id="ver"><div class="topo"><b id="vtitulo"></b><button class="sec" id="fechar">Fechar</button></div><pre id="vtexto"></pre></dialog>
+<dialog id="ver"><div class="topo"><b id="vtitulo"></b><div class="botoes"><button id="veditar">Editar</button><button class="sec" id="fechar">Fechar</button></div></div><pre id="vtexto"></pre></dialog>
+<dialog id="editor"><div class="topo"><input type="text" id="edNome" maxlength="140" placeholder="Nome da música" aria-label="Nome da música" autocomplete="off"></div>
+<textarea id="edTexto" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Texto da cifra"
+ placeholder="Escreva a cifra aqui: a linha dos acordes em cima da linha da letra. Use espaços para alinhar os acordes."></textarea>
+<div class="rodape"><p id="edMsg" class="msg" hidden></p><span id="edDica" class="dica">Ctrl+S salva.</span>
+<div class="botoes"><button id="edSalvar">Salvar</button><button class="sec" id="edCancelar">Cancelar</button></div></div></dialog>
 <script>
 var arquivos = [];
 function $(id){ return document.getElementById(id); }
@@ -997,9 +1012,11 @@ function mostrar(){
     nome.textContent = a.nome.replace(/\\.txt$/i, ''); nome.title = 'Ver cifra';
     nome.onclick = function(){ ver(a.nome); };
     var tam = document.createElement('span'); tam.className = 'tam'; tam.textContent = tamanho(a.tamanho);
+    var ed = document.createElement('button'); ed.className = 'sec'; ed.textContent = 'Editar';
+    ed.onclick = function(){ editar(a.nome); };
     var del = document.createElement('button'); del.className = 'perigo'; del.textContent = 'Apagar';
     del.onclick = function(){ apagar(a.nome); };
-    li.append(nome, tam, del); ul.append(li);
+    li.append(nome, tam, ed, del); ul.append(li);
   });
   if (!lista.length) {
     var li = document.createElement('li'); li.className = 'vazio';
@@ -1030,13 +1047,79 @@ async function apagar(nome){
   msg(r.ok ? 'Apagado: ' + nome : nome + ': ' + await r.text(), r.ok);
   carregar();
 }
+var verNome = null;
 async function ver(nome){
   var r = await api('/api/ver?nome=' + encodeURIComponent(nome));
+  verNome = r.ok ? nome : null; $('veditar').hidden = !r.ok;
   $('vtitulo').textContent = nome.replace(/\\.txt$/i, '');
   $('vtexto').textContent = r.ok ? await r.text() : 'Erro ao abrir.';
   $('ver').showModal();
 }
 $('fechar').onclick = function(){ $('ver').close(); };
+$('veditar').onclick = function(){ if (verNome) editar(verNome); };
+
+/* ---------- Editor de cifras ---------- */
+var edNome = null, edOriginal = '', edTitulo = '';
+function tituloDe(nome){ return nome.replace(/\\.txt$/i, ''); }
+async function editar(nome){
+  var texto = '';
+  if (nome) {
+    var r;
+    try { r = await api('/api/ver?nome=' + encodeURIComponent(nome)); } catch (e) { return; }
+    if (!r.ok) { msg(nome + ': não consegui abrir', false); return; }
+    texto = await r.text();
+  }
+  edNome = nome || null; edOriginal = texto; edTitulo = nome ? tituloDe(nome) : '';
+  $('edNome').value = edTitulo; $('edTexto').value = texto;
+  caixaMsg('edMsg', ''); $('edDica').hidden = false; $('edSalvar').disabled = false;
+  if ($('ver').open) $('ver').close();
+  $('editor').showModal();
+  var foco = nome ? $('edTexto') : $('edNome');
+  foco.focus(); if (nome) { foco.setSelectionRange(0, 0); foco.scrollTop = 0; }
+}
+function edMudou(){
+  return $('editor').open && ($('edTexto').value !== edOriginal || $('edNome').value.trim() !== edTitulo);
+}
+function edFechar(){
+  if (edMudou() && !confirm('Sair sem salvar as alterações?')) return;
+  $('editor').close();
+}
+function edAviso(t, ok){ caixaMsg('edMsg', t, ok); $('edDica').hidden = !!t; }
+async function edSalvar(){
+  var titulo = tituloDe($('edNome').value.trim());
+  if (!titulo) { edAviso('Digite o nome da música.', false); $('edNome').focus(); return; }
+  var salvo = semAcento(titulo) + '.txt';
+  var outro = arquivos.some(function(a){
+    return a.nome.toLowerCase() === salvo.toLowerCase() && (!edNome || a.nome.toLowerCase() !== edNome.toLowerCase());
+  });
+  if (outro && !confirm('Já existe outra cifra "' + tituloDe(salvo) + '". Substituir ela por esta?')) return;
+  var url = '/api/salvar?novo=' + encodeURIComponent(titulo + '.txt') +
+            (edNome ? '&nome=' + encodeURIComponent(edNome) : '') + (outro ? '&substituir=1' : '');
+  $('edSalvar').disabled = true; edAviso('Salvando...');
+  try {
+    var r = await api(url, {method: 'POST', headers: {'Content-Type': 'text/plain; charset=utf-8'},
+                            body: $('edTexto').value});
+    var t = await r.text();
+    if (!r.ok) { edAviso(t, false); $('edSalvar').disabled = false; return; }
+    edOriginal = $('edTexto').value; edTitulo = $('edNome').value.trim();
+    $('editor').close(); msg('Salvo: ' + t, true); carregar();
+  } catch (e) {
+    if (e.message !== 'login') edAviso('Falha ao falar com o Raspberry. Nada foi perdido: tente de novo.', false);
+    $('edSalvar').disabled = false;
+  }
+}
+$('novaCifra').onclick = function(){ editar(null); };
+$('edSalvar').onclick = edSalvar;
+$('edCancelar').onclick = edFechar;
+$('editor').addEventListener('cancel', function(e){ e.preventDefault(); edFechar(); });
+$('editor').addEventListener('keydown', function(e){
+  if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) { e.preventDefault(); if (!$('edSalvar').disabled) edSalvar(); }
+});
+$('edNome').addEventListener('keydown', function(e){ if (e.key === 'Enter') { e.preventDefault(); $('edTexto').focus(); } });
+$('edTexto').addEventListener('keydown', function(e){  /* Tab vira espacos (alinhar acordes) */
+  if (e.key !== 'Tab' || e.shiftKey || e.ctrlKey || e.altKey) return;
+  e.preventDefault(); document.execCommand('insertText', false, '    ');
+});
 $('arq').onchange = function(){ enviar(this.files); };
 $('busca').oninput = mostrar;
 var zona = $('zona');
@@ -1329,7 +1412,7 @@ $('sisDesligar').onclick = function(){ sistema('desligar'); };
 $('sisReiniciar').onclick = function(){ sistema('reiniciar'); };
 
 window.addEventListener('beforeunload', function(e){
-  if (ajPendentes().length) { e.preventDefault(); e.returnValue = ''; }
+  if (ajPendentes().length || edMudou()) { e.preventDefault(); e.returnValue = ''; }
 });
 
 if (ABAS[location.hash.slice(1)]) aba(location.hash.slice(1));
@@ -1399,6 +1482,54 @@ class Handler(BaseHTTPRequestHandler):
     def nome_da_url(self):
         q = parse_qs(urlparse(self.path).query)
         return nome_valido(q.get("nome", [""])[0])
+
+    def salvar_editado(self):
+        """Editor da pagina: grava o texto de uma cifra (nova ou existente), podendo
+        trocar o nome. ?nome=<arquivo atual> (vazio = cifra nova) &novo=<nome desejado>."""
+        def erro(codigo, texto):
+            return self.responder(codigo, texto, "text/plain; charset=utf-8")
+        q = parse_qs(urlparse(self.path).query)
+        pedido_antigo = q.get("nome", [""])[0]
+        pedido_novo = q.get("novo", [""])[0] or pedido_antigo
+        antigo = nome_valido(pedido_antigo) if pedido_antigo else None
+        if pedido_antigo and (not antigo or not os.path.isfile(os.path.join(PASTA, antigo))):
+            return erro(404, "A cifra original nao existe mais (foi apagada ou renomeada?).")
+        if antigo and nome_valido(pedido_novo) == antigo:
+            novo = antigo  # mesmo nome: mantem como esta (mesmo se tiver acento)
+        else:
+            novo = nome_valido(sem_acento(pedido_novo))
+        if not novo:
+            return erro(400, "Nome invalido (use letras e numeros, sem / \\ : * ? \" < > |).")
+        mesmo_arquivo = bool(antigo) and novo.lower() == antigo.lower()
+        if (not mesmo_arquivo and os.path.exists(os.path.join(PASTA, novo))
+                and q.get("substituir", [""])[0] != "1"):
+            return erro(409, "Ja existe uma cifra chamada \"%s\"." % novo[:-4])
+        dados = self.ler_corpo(MAX_ARQUIVO)
+        if dados is None:
+            return erro(413, "Texto grande demais.")
+        try:
+            texto = dados.decode("utf-8")
+        except UnicodeDecodeError:
+            return erro(400, "Texto invalido.")
+        texto = texto.replace("\r\n", "\n").replace("\r", "\n")
+        crlf = False  # mantem o fim de linha do Windows se o arquivo ja usava
+        if antigo:
+            try:
+                with open(os.path.join(PASTA, antigo), "rb") as f:
+                    crlf = b"\r\n" in f.read()
+            except OSError:
+                pass
+        if crlf:
+            texto = texto.replace("\n", "\r\n")
+        try:
+            if antigo and novo != antigo:
+                # renomeia antes de gravar: num cartao FAT, "musica.txt" -> "Musica.txt"
+                # e o mesmo arquivo, entao gravar e apagar o antigo apagaria tudo
+                os.replace(os.path.join(PASTA, antigo), os.path.join(PASTA, novo))
+            salvar(novo, texto.encode("utf-8"))
+        except OSError as e:
+            return erro(500, "Erro ao salvar: %s" % e)
+        return self.responder(200, novo, "text/plain; charset=utf-8")
 
     # --- rotas ---
     def do_GET(self):
@@ -1471,6 +1602,9 @@ class Handler(BaseHTTPRequestHandler):
             except OSError as e:
                 return self.responder(500, "erro ao salvar: %s" % e, "text/plain; charset=utf-8")
             return self.responder(200, nome, "text/plain; charset=utf-8")
+
+        if rota == "/api/salvar":
+            return self.salvar_editado()
 
         if rota == "/api/apagar":
             nome = self.nome_da_url()
