@@ -49,6 +49,8 @@ CONFIG = {
     "DEBUG_TECLAS": 0,      # 1 = registra cada tecla recebida (journalctl -u cifras)
     "ORIENTACAO": 0,        # 0 = paisagem (padrao), 1 = retrato (monitor girado para a
                             # direita), 2 = retrato (monitor girado para a esquerda)
+    "DUAS_COLUNAS": 1,      # 1 = cifra de uma coluna que nao cabe na tela usa duas colunas
+                            # (a segunda continua a cifra); so com a tela em paisagem
 }
 
 # Textos aceitos no cifras.conf alem dos numeros
@@ -377,6 +379,24 @@ def paginar(linhas, por_pagina):
     return paginas or [[]]
 
 
+def tem_duas_colunas(linhas):
+    """True se o arquivo ja vem em duas colunas lado a lado (ex.: dois tons):
+    existe uma coluna "vazia" no meio (2 espacos) em quase todas as linhas que
+    passam dela, e muitas linhas passam dela."""
+    cheias = [l for l in linhas if l.strip()]
+    if not cheias:
+        return False
+    maior = max(len(l) for l in cheias)
+    for c in range(20, maior - 4):
+        longas = [l for l in cheias if len(l) > c + 1]
+        if len(longas) < 0.25 * len(cheias):
+            break
+        vazias = sum(1 for l in longas if l[c - 2:c] == "  ")
+        if vazias >= 0.95 * len(longas):
+            return True
+    return False
+
+
 def fonte_que_cabe(linhas, largura):
     maior = max(linhas, key=len) if linhas else ""
     lo, hi = CONFIG["FONTE_MIN"], max(CONFIG["FONTE_MIN"], CONFIG["FONTE_MAX"])
@@ -409,7 +429,9 @@ class App:
         self.ip = ip_local()
         self.ultimo_tick = 0.0
         self.cifra_nome = ""
-        self.paginas = [[]]
+        self.paginas = [[[]]]  # paginas -> colunas -> linhas
+        self.duas_colunas = False
+        self.larg_coluna = 0
         self.pagina = 0
         self.fonte_cifra = None
         self.rep_lista = False
@@ -508,10 +530,31 @@ class App:
         self.cifra_nome = exibir(nome)
         mx, my = CONFIG["MARGEM_X"], CONFIG["MARGEM_Y"]
         rodape = fonte(CONFIG["FONTE_RODAPE"], False).get_linesize() + 2
-        self.fonte_cifra = fonte_que_cabe(linhas, self.w - 2 * mx)
-        alt_linha = self.fonte_cifra.get_linesize()
-        por_pagina = max(1, (self.h - 2 * my - rodape) // alt_linha)
-        self.paginas = paginar(linhas, por_pagina)
+        largura = self.w - 2 * mx
+        altura = self.h - 2 * my - rodape
+        self.fonte_cifra = fonte_que_cabe(linhas, largura)
+        por_pagina = max(1, altura // self.fonte_cifra.get_linesize())
+        self.larg_coluna = largura
+        # cifra de uma coluna que nao cabe numa tela so: divide a tela em duas
+        # colunas e a segunda coluna continua a cifra (so com a tela deitada)
+        if (CONFIG["DUAS_COLUNAS"] and self.w > self.h and len(linhas) > por_pagina
+                and not tem_duas_colunas(linhas)):
+            larg2 = (largura - self.vao_colunas()) // 2
+            fonte2 = fonte_que_cabe(linhas, larg2)
+            por2 = max(1, altura // fonte2.get_linesize())
+            blocos = paginar(linhas, por2)
+            # so vale se ainda precisar de mais de uma coluna e a letra nao ficar
+            # pequena demais (linha muito comprida na cifra encolheria tudo)
+            if len(blocos) > 1 and fonte2.get_height() * 2 >= self.fonte_cifra.get_height():
+                self.larg_coluna = larg2
+                self.fonte_cifra = fonte2
+                self.paginas = [blocos[k:k + 2] for k in range(0, len(blocos), 2)]
+                self.duas_colunas = True
+                self.pagina = 0
+                self.modo = "cifra"
+                return
+        self.duas_colunas = False
+        self.paginas = [[p] for p in paginar(linhas, por_pagina)]
         self.pagina = 0
         self.modo = "cifra"
 
@@ -660,13 +703,25 @@ class App:
             esquerda += "     " + texto_endereco(self.ip)
         self.rodape(esquerda, self.status_pedal)
 
+    def vao_colunas(self):
+        """Espaco entre as duas colunas (com uma linha fina no meio)."""
+        return max(24, (self.w - 2 * CONFIG["MARGEM_X"]) // 25)
+
     def desenhar_cifra(self):
         f = self.fonte_cifra
         mx, my = CONFIG["MARGEM_X"], CONFIG["MARGEM_Y"]
         alt = f.get_linesize()
-        for k, linha in enumerate(self.paginas[self.pagina]):
-            if linha.strip():
-                self.surf.blit(f.render(linha, True, BRANCO, PRETO), (mx, my + k * alt))
+        colunas = self.paginas[self.pagina]
+        vao = self.vao_colunas()
+        for c, bloco in enumerate(colunas):
+            x = mx + c * (self.larg_coluna + vao)
+            for k, linha in enumerate(bloco):
+                if linha.strip():
+                    self.surf.blit(f.render(linha, True, BRANCO, PRETO), (x, my + k * alt))
+        if self.duas_colunas:  # linha divisoria entre as colunas
+            meio = mx + self.larg_coluna + vao // 2
+            base = self.h - fonte(CONFIG["FONTE_RODAPE"], False).get_linesize() - 2 - my
+            pygame.draw.line(self.surf, (60, 60, 60), (meio, my), (meio, base))
         total = len(self.paginas)
         self.rodape(self.cifra_nome, "%d / %d" % (self.pagina + 1, total))
 

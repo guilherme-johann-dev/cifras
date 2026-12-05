@@ -697,6 +697,11 @@ AJUSTES = [
      "grupo": "Tela", "titulo": "Margem de cima e de baixo", "desc": "Espaço no topo e no fim da tela."},
     {"chave": "NEGRITO", "padrao": 1, "min": 0, "max": 1, "tipo": "bool",
      "grupo": "Tela", "titulo": "Letra em negrito", "desc": "Negrito lê melhor de longe."},
+    {"chave": "DUAS_COLUNAS", "padrao": 1, "min": 0, "max": 1, "tipo": "bool",
+     "grupo": "Tela", "titulo": "Duas colunas",
+     "desc": "Cifra de uma coluna só que não cabe na tela é mostrada em duas colunas: a da direita "
+             "continua a cifra (cabe o dobro por página). Cifras que já vêm em duas colunas não mudam. "
+             "Só com a tela em paisagem."},
     {"chave": "VOLTAR_AO_TOPO", "padrao": 1, "min": 0, "max": 1, "tipo": "bool",
      "grupo": "Lista", "titulo": "Lista circular",
      "desc": "Depois da última cifra volta para a primeira (e vice-versa)."},
