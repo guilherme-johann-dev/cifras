@@ -52,7 +52,7 @@ fi
 
 echo "==> [2/6] Copiando o programa para /opt/cifras..."
 install -d /opt/cifras
-for arq in cifras.py pedal-bluetooth.sh cifras-web.py hotspot.sh; do
+for arq in cifras.py pedal-bluetooth.sh cifras-web.py hotspot.sh atualizar.sh; do
     install -m 755 "$ORIGEM/$arq" "/opt/cifras/$arq"
     # remove quebras de linha do Windows (CRLF), se houver
     sed -i 's/\r$//' "/opt/cifras/$arq"
@@ -60,7 +60,9 @@ done
 
 echo "==> [3/6] Criando a pasta de cifras em $PASTA..."
 install -d "$PASTA"
-if [ -d "$ORIGEM/../cifras" ]; then
+# SEM_CIFRAS=1 (atualizacao pela internet): nao copia as cifras de exemplo
+# (senao voltariam as cifras que foram apagadas pela pagina)
+if [ -z "$SEM_CIFRAS" ] && [ -d "$ORIGEM/../cifras" ]; then
     cp -n "$ORIGEM"/../cifras/*.txt "$PASTA"/ 2>/dev/null || true
 fi
 
@@ -172,7 +174,9 @@ EOF
 chmod 755 /usr/local/bin/cifras
 
 # usuario e senha da pagina web (so pergunta se ainda nao existir)
-if [ ! -f /etc/cifras/web.conf ]; then
+if [ ! -f /etc/cifras/web.conf ] && [ -n "$NAO_INTERATIVO" ]; then
+    echo "AVISO: usuario/senha da pagina nao definidos; rode: sudo python3 /opt/cifras/cifras-web.py --definir-senha"
+elif [ ! -f /etc/cifras/web.conf ]; then
     echo
     echo "------------------------------------------------------------"
     echo " Defina o USUARIO e a SENHA da pagina para enviar cifras"
@@ -214,6 +218,10 @@ rm -f /etc/NetworkManager/dnsmasq-shared.d/cifras.conf
 
 HOTSPOT_NOME="${HOTSPOT_NOME:-Cifras}"
 HOTSPOT_PAIS="${HOTSPOT_PAIS:-BR}"
+if { [ "${#HOTSPOT_SENHA}" -lt 8 ] || [ "${#HOTSPOT_SENHA}" -gt 63 ]; } && [ -n "$NAO_INTERATIVO" ]; then
+    echo "ERRO: senha do hotspot nao encontrada; rode o instalar.sh no terminal (ssh)."
+    exit 1
+fi
 if [ "${#HOTSPOT_SENHA}" -lt 8 ] || [ "${#HOTSPOT_SENHA}" -gt 63 ]; then
     echo
     echo "------------------------------------------------------------"

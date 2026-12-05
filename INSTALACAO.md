@@ -267,7 +267,23 @@ Ou edite `bootfs\cifras\cifras.conf` no Bloco de Notas (apague o `#` da linha qu
 
 ### Atualizar o programa
 
-Copie a pasta `sistema-cifras` nova por cima da antiga na `bootfs`, ligue o Raspberry,
+**Pela página (mais fácil):** aba **Sistema**.
+
+1. Em **Wi‑Fi de casa**, digite o nome e a senha da rede de casa e toque em **Salvar rede**
+   (só precisa fazer uma vez).
+2. Toque em **Atualizar pela internet**. O Raspberry desliga a rede **Cifras**, conecta no
+   Wi‑Fi de casa, baixa a versão nova do GitHub, instala e liga a rede **Cifras** de novo
+   (uns 2 a 5 minutos). O celular desconecta nesse tempo: depois conecte de novo na rede
+   **Cifras** e recarregue a página para ver o resultado.
+
+Se der erro, nada é alterado e a rede **Cifras** volta sozinha. Detalhes no Raspberry:
+`sudo cat /var/log/cifras-atualizar.log`.
+Se o repositório do GitHub for **privado**, crie `/etc/cifras/atualizar.conf` com a linha
+`TOKEN=github_pat_...` (token só de leitura) e rode `sudo chmod 600 /etc/cifras/atualizar.conf`.
+(A primeira vez que esta opção for usada, o sistema precisa ter sido atualizado do jeito
+manual abaixo, para o arquivo `atualizar.sh` existir.)
+
+**Manual (pelo SSH):** copie a pasta `sistema-cifras` nova por cima da antiga na `bootfs`, ligue o Raspberry,
 conecte o PC no Wi‑Fi **Cifras**, entre por SSH (`ssh pi@10.42.0.1`) e rode de novo
 `sudo bash /boot/firmware/sistema-cifras/instalar.sh` e `sudo reboot`.
 Só precisa de internet se a atualização trouxer **pacotes novos** (o instalador avisa:

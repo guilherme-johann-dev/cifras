@@ -534,6 +534,141 @@ class Bluetooth:
 
 
 # ----------------------------------------------------------------------------
+# Wi-Fi de casa (redes salvas no NetworkManager). Enquanto o hotspot esta ligado
+# o wlan0 fica fora do NetworkManager, entao salvar uma rede nao derruba nada:
+# ela e usada na atualizacao pela internet ou com HOTSPOT = 0.
+# ----------------------------------------------------------------------------
+RE_UUID = re.compile(r"^[0-9a-fA-F-]{36}$")
+
+
+def _nm_campos(linha):
+    """Separa uma linha do 'nmcli -t' (':' separa campos; '\\:' e '\\\\' sao escapes)."""
+    campos, atual, esc = [], "", False
+    for c in linha:
+        if esc:
+            atual += c
+            esc = False
+        elif c == "\\":
+            esc = True
+        elif c == ":":
+            campos.append(atual)
+            atual = ""
+        else:
+            atual += c
+    campos.append(atual)
+    return campos
+
+
+def _nm_valor(texto):
+    return texto.strip().replace("\\:", ":").replace("\\\\", "\\")
+
+
+def wifi_salvos():
+    """Lista [{uuid, ssid}] das redes Wi-Fi salvas (sem o hotspot antigo)."""
+    cod, out, err = _rodar(["nmcli", "-t", "-f", "UUID,TYPE", "con", "show"], 10)
+    if cod != 0:
+        raise OSError(err or "nmcli nao respondeu")
+    redes = []
+    for linha in out.splitlines():
+        c = _nm_campos(linha)
+        if len(c) < 2 or c[1] != "802-11-wireless":
+            continue
+        cod, info, _ = _rodar(["nmcli", "-g", "802-11-wireless.ssid,802-11-wireless.mode",
+                               "con", "show", c[0]], 10)
+        if cod != 0:
+            continue
+        partes = info.splitlines() + ["", ""]
+        ssid, modo = _nm_valor(partes[0]), _nm_valor(partes[1])
+        if modo == "ap" or not ssid:
+            continue
+        redes.append({"uuid": c[0], "ssid": ssid})
+    redes.sort(key=lambda r: chave_ordem(r["ssid"]))
+    return redes
+
+
+def wifi_adicionar(ssid, senha):
+    """Salva (ou troca a senha de) uma rede. Retorna mensagem de erro ou None."""
+    ssid = (ssid or "").strip()
+    senha = senha or ""
+    if not ssid or len(ssid.encode("utf-8")) > 32 or any(ord(c) < 32 for c in ssid):
+        return "Nome da rede invalido (1 a 32 caracteres)."
+    if senha and not (8 <= len(senha) <= 63 and all(32 <= ord(c) < 127 for c in senha)):
+        return "A senha do Wi-Fi deve ter de 8 a 63 caracteres (sem acentos)."
+    try:
+        antigas = [r["uuid"] for r in wifi_salvos() if r["ssid"] == ssid]
+    except OSError as e:
+        return "Erro no NetworkManager: %s" % e
+    cmd = ["nmcli", "con", "add", "type", "wifi", "ifname", "wlan0", "con-name", ssid,
+           "ssid", ssid, "connection.autoconnect", "yes"]
+    if senha:
+        cmd += ["wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", senha]
+    cod, _, err = _rodar(cmd, 15)
+    if cod != 0:
+        return "Nao consegui salvar: %s" % (err or "erro do nmcli")
+    for uuid in antigas:  # so apaga a versao antiga depois que a nova foi criada
+        _rodar(["nmcli", "con", "delete", "uuid", uuid], 10)
+    return None
+
+
+def wifi_remover(uuid):
+    try:
+        if uuid not in [r["uuid"] for r in wifi_salvos()]:
+            return "Rede nao encontrada."
+    except OSError as e:
+        return "Erro no NetworkManager: %s" % e
+    cod, _, err = _rodar(["nmcli", "con", "delete", "uuid", uuid], 10)
+    return None if cod == 0 else "Erro ao apagar: %s" % err
+
+
+# ----------------------------------------------------------------------------
+# Atualizacao pela internet (atualizar.sh roda numa unidade separada do systemd,
+# para continuar rodando quando esta pagina for reiniciada no fim).
+# ----------------------------------------------------------------------------
+ATUALIZAR = "/opt/cifras/atualizar.sh"
+ATU_UNIDADE = "cifras-atualizar"
+ATU_STATUS = "/run/cifras/atualizar-status"
+ATU_RESULTADO = "/etc/cifras/ultima-atualizacao"
+ATU_VERSAO = "/etc/cifras/versao"
+
+
+def _ler(caminho):
+    try:
+        with open(caminho, encoding="utf-8", errors="replace") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def atualizacao_rodando():
+    return _rodar(["systemctl", "is-active", "--quiet", ATU_UNIDADE + ".service"], 5)[0] == 0
+
+
+def estado_atualizacao():
+    rodando = atualizacao_rodando()
+    resultado = None
+    linhas = _ler(ATU_RESULTADO).splitlines()
+    if len(linhas) >= 3:
+        try:
+            resultado = {"ok": linhas[0] == "1", "quando": int(linhas[1]),
+                         "texto": "\n".join(linhas[2:])}
+        except ValueError:
+            pass
+    return {"rodando": rodando, "status": _ler(ATU_STATUS) if rodando else "",
+            "resultado": resultado, "versao": _ler(ATU_VERSAO)}
+
+
+def iniciar_atualizacao():
+    if not os.path.isfile(ATUALIZAR):
+        return "Falta %s (rode o instalar.sh de novo pelo SSH)." % ATUALIZAR
+    if atualizacao_rodando():
+        return "A atualizacao ja esta rodando."
+    cod, _, err = _rodar(["systemd-run", "--unit=" + ATU_UNIDADE, "--collect",
+                          "--description=Atualizar o sistema de cifras",
+                          "-p", "RuntimeMaxSec=1800", "/bin/bash", ATUALIZAR], 15)
+    return None if cod == 0 else "Nao consegui iniciar: %s" % (err or "erro do systemd-run")
+
+
+# ----------------------------------------------------------------------------
 # Ajustes (arquivo cifras.conf na pasta das cifras). O visualizador (cifras.py)
 # percebe a mudanca no arquivo e aplica sozinho em ~2 s; HOTSPOT vale no proximo boot.
 # ----------------------------------------------------------------------------
@@ -746,6 +881,9 @@ header{flex-wrap:wrap;gap:8px}
 .ajuste input[type=checkbox]::before{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#999;transition:transform .15s}
 .ajuste input[type=checkbox]:checked{background:#fff}
 .ajuste input[type=checkbox]:checked::before{transform:translateX(24px);background:#000}
+.form label{display:block;margin:12px 0 6px;color:#bbb}
+.form label.check{display:flex;align-items:center;gap:8px;margin:10px 0}
+.form .botoes{margin-top:12px}
 .acoes{position:sticky;bottom:0;background:#000;padding:12px 0;border-top:1px solid #333;margin-top:4px}
 """
 
@@ -769,16 +907,40 @@ PAGINA_SEM_SENHA = """<!doctype html><html lang="pt-BR"><head><meta charset="utf
 PAGINA_PRINCIPAL = """<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Cifras</title>
 <style>%(css)s</style></head><body>
-<header><h1>Cifras</h1><nav><button class="aba ativa" id="abaCifras">Músicas</button><button class="aba" id="abaPedal">Pedal</button><button class="aba" id="abaAjustes">Ajustes</button><a href="/sair">Sair</a></nav></header>
-<main id="ajustes" hidden>
-<p class="dica">Ajustes da tela do Raspberry e do pedal. Mude o que quiser e toque em <b>Aplicar</b>:
-a tela atualiza sozinha em poucos segundos (a cifra aberta continua aberta).</p>
-<div id="ajLista"><p>Carregando...</p></div>
+<header><h1>Cifras</h1><nav><button class="aba ativa" id="abaCifras">Músicas</button><button class="aba" id="abaPedal">Pedal</button><button class="aba" id="abaAjustes">Ajustes</button><button class="aba" id="abaSistema">Sistema</button><a href="/sair">Sair</a></nav></header>
+<main id="sistema" hidden>
+<div class="cartao"><h2>Wi-Fi de casa (internet)</h2>
+<p class="dica">Redes que o Raspberry usa para entrar na internet na hora de <b>atualizar</b>
+(ou quando a rede própria está desligada em Ajustes). Com a rede "Cifras" ligada elas ficam guardadas, sem uso.</p>
+<ul id="wfLista"><li class="vazio">Carregando...</li></ul>
+<form id="wfForm" class="form">
+<label for="wfSsid">Nome da rede (como aparece no celular)</label>
+<input type="text" id="wfSsid" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+<label for="wfSenha">Senha do Wi-Fi (vazio se a rede não tem senha)</label>
+<input type="password" id="wfSenha" maxlength="63" autocomplete="new-password">
+<label class="check"><input type="checkbox" id="wfMostrar"> mostrar a senha</label>
+<p id="wfMsg" class="msg" hidden></p>
+<div class="botoes"><button type="submit" id="wfSalvar">Salvar rede</button></div>
+</form>
+</div>
+<div class="cartao"><h2>Atualizar o sistema</h2>
+<p id="atVersao" class="dica"></p>
+<p class="dica">Baixa a versão mais nova do GitHub. O Raspberry desliga a rede "Cifras", conecta no Wi-Fi de casa,
+atualiza e liga a rede "Cifras" de novo (leva uns 2 a 5 minutos). Nesse tempo o celular desconecta:
+depois conecte de novo na rede "Cifras" e recarregue esta página para ver o resultado.</p>
+<p id="atMsg" class="msg" hidden></p>
+<div class="botoes"><button id="atBotao">Atualizar pela internet</button></div>
+</div>
 <div class="cartao"><h2>Raspberry</h2>
 <p class="dica">Desligue por aqui antes de tirar da tomada: evita estragar o cartão SD.</p>
 <p id="sisMsg" class="msg" hidden></p>
 <div class="botoes"><button class="perigo" id="sisDesligar">Desligar o Raspberry</button><button class="sec" id="sisReiniciar">Reiniciar</button></div>
 </div>
+</main>
+<main id="ajustes" hidden>
+<p class="dica">Ajustes da tela do Raspberry e do pedal. Mude o que quiser e toque em <b>Aplicar</b>:
+a tela atualiza sozinha em poucos segundos (a cifra aberta continua aberta).</p>
+<div id="ajLista"><p>Carregando...</p></div>
 <div class="acoes">
 <p id="ajMsg" class="msg" hidden></p>
 <div class="botoes"><button id="ajAplicar" disabled>Aplicar</button><button class="sec" id="ajDesfazer" disabled>Desfazer alterações</button><button class="perigo" id="ajPadrao">Restaurar padrões</button></div>
@@ -886,19 +1048,21 @@ document.addEventListener('drop', function(e){ e.preventDefault(); });
 
 /* ---------- Pedal Bluetooth ---------- */
 var btTimer = null, btOcupado = false;
-var ABAS = {cifras: 'abaCifras', pedal: 'abaPedal', ajustes: 'abaAjustes'};
+var ABAS = {cifras: 'abaCifras', pedal: 'abaPedal', ajustes: 'abaAjustes', sistema: 'abaSistema'};
 function aba(qual){
   Object.keys(ABAS).forEach(function(k){
     $(k).hidden = k !== qual; $(ABAS[k]).classList.toggle('ativa', k === qual);
   });
   clearInterval(btTimer); btTimer = null;
   if (qual === 'pedal') { btAtualizar(); btTimer = setInterval(btAtualizar, 2000); }
+  if (qual === 'sistema') { wfCarregar(); atEstado(); btTimer = setInterval(atEstado, 3000); }
   if (qual === 'ajustes' && !ajPendentes().length) ajCarregar();
   try { history.replaceState(null, '', qual === 'cifras' ? '#' : '#' + qual); } catch (e) {}
 }
 $('abaCifras').onclick = function(){ aba('cifras'); };
 $('abaPedal').onclick = function(){ aba('pedal'); };
 $('abaAjustes').onclick = function(){ aba('ajustes'); };
+$('abaSistema').onclick = function(){ aba('sistema'); };
 function tag(texto, cor){ var s = document.createElement('span'); s.className = 'tag ' + (cor || ''); s.textContent = texto; return s; }
 function sinal(r){ if (typeof r !== 'number') return ''; return r > -60 ? 'sinal forte' : r > -80 ? 'sinal médio' : 'sinal fraco'; }
 async function btAtualizar(){
@@ -1064,6 +1228,83 @@ $('ajPadrao').onclick = function(){
   ajMarcar();
   if (ajPendentes().length) ajAplicar(); else ajMsg('Já está tudo no padrão.', true);
 };
+/* ---------- Wi-Fi de casa ---------- */
+var wfRedes = [];
+function caixaMsg(id, t, ok){
+  var p = $(id); p.hidden = !t; p.textContent = t || '';
+  p.className = 'msg' + (ok === true ? ' ok' : ok === false ? ' erro' : '');
+}
+async function wfCarregar(){
+  var r; try { r = await api('/api/wifi'); } catch (e) { return; }
+  var ul = $('wfLista'); ul.textContent = '';
+  if (!r.ok) { caixaMsg('wfMsg', await r.text(), false); return; }
+  wfRedes = (await r.json()).redes;
+  wfRedes.forEach(function(w){
+    var li = document.createElement('li');
+    var b = document.createElement('b'); b.className = 'nome'; b.textContent = w.ssid;
+    var x = document.createElement('button'); x.className = 'perigo'; x.textContent = 'Esquecer';
+    x.onclick = function(){ wfRemover(w); };
+    li.append(b, x); ul.append(li);
+  });
+  if (!wfRedes.length) {
+    var li = document.createElement('li'); li.className = 'vazio';
+    li.textContent = 'Nenhuma rede salva. Adicione o Wi-Fi de casa abaixo.'; ul.append(li);
+  }
+}
+async function wfRemover(w){
+  if (!confirm('Esquecer a rede "' + w.ssid + '"?')) return;
+  try {
+    var r = await api('/api/wifi/remover?uuid=' + encodeURIComponent(w.uuid), {method: 'POST'});
+    caixaMsg('wfMsg', r.ok ? 'Rede "' + w.ssid + '" esquecida.' : await r.text(), r.ok);
+  } catch (e) { if (e.message !== 'login') caixaMsg('wfMsg', 'Falha ao falar com o Raspberry.', false); }
+  wfCarregar();
+}
+$('wfMostrar').onchange = function(){ $('wfSenha').type = this.checked ? 'text' : 'password'; };
+$('wfForm').onsubmit = async function(ev){
+  ev.preventDefault();
+  var ssid = $('wfSsid').value.trim(), senha = $('wfSenha').value;
+  if (senha && (senha.length < 8 || senha.length > 63)) { caixaMsg('wfMsg', 'A senha do Wi-Fi tem de 8 a 63 caracteres.', false); return; }
+  if (!senha && !confirm('Salvar a rede "' + ssid + '" sem senha (rede aberta)?')) return;
+  $('wfSalvar').disabled = true; caixaMsg('wfMsg', 'Salvando...');
+  try {
+    var r = await api('/api/wifi/adicionar', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                             body: JSON.stringify({ssid: ssid, senha: senha})});
+    if (r.ok) {
+      caixaMsg('wfMsg', 'Rede "' + ssid + '" salva. Ela será usada na próxima atualização.', true);
+      $('wfSsid').value = ''; $('wfSenha').value = '';
+    } else caixaMsg('wfMsg', await r.text(), false);
+  } catch (e) { if (e.message !== 'login') caixaMsg('wfMsg', 'Falha ao falar com o Raspberry.', false); }
+  $('wfSalvar').disabled = false;
+  wfCarregar();
+};
+
+/* ---------- Atualizar pela internet ---------- */
+async function atEstado(){
+  var r; try { r = await api('/api/atualizar'); } catch (e) { return; }  /* fora do ar durante a atualizacao */
+  if (!r.ok) return;
+  var e = await r.json();
+  $('atVersao').textContent = e.versao ? 'Versão instalada: ' + e.versao
+                                       : 'Versão instalada: ainda não foi atualizado pela internet.';
+  if (e.rodando) caixaMsg('atMsg', 'Atualizando: ' + (e.status || 'aguarde...'));
+  else if (e.resultado) caixaMsg('atMsg', 'Última atualização (' +
+      new Date(e.resultado.quando * 1000).toLocaleString('pt-BR') + '): ' + e.resultado.texto, e.resultado.ok);
+  else caixaMsg('atMsg', '');
+  $('atBotao').disabled = e.rodando;
+}
+$('atBotao').onclick = async function(){
+  var aviso = wfRedes.length ? '' : '\\n\\nATENÇÃO: nenhum Wi-Fi de casa salvo. Só vai funcionar com o cabo de rede ligado.';
+  if (!confirm('Atualizar o sistema pela internet agora?\\n\\nA rede "Cifras" desliga por alguns minutos e o celular desconecta. ' +
+               'Depois conecte de novo na rede "Cifras" e recarregue a página.' + aviso)) return;
+  $('atBotao').disabled = true;
+  try {
+    var r = await api('/api/atualizar', {method: 'POST'});
+    if (!r.ok) { caixaMsg('atMsg', await r.text(), false); $('atBotao').disabled = false; return; }
+    caixaMsg('atMsg', 'Atualizando... A rede "Cifras" vai desligar agora. Em uns 2 a 5 minutos conecte de novo nela e recarregue a página.');
+  } catch (e) {
+    if (e.message !== 'login') { caixaMsg('atMsg', 'Falha ao falar com o Raspberry.', false); $('atBotao').disabled = false; }
+  }
+};
+
 /* ---------- Desligar / reiniciar ---------- */
 async function sistema(acao){
   var desligar = acao === 'desligar';
@@ -1184,6 +1425,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.responder(200, json.dumps(Bluetooth.estado()), "application/json")
         if rota == "/api/ajustes":
             return self.responder(200, self.json_ajustes(), "application/json")
+        if rota == "/api/wifi":
+            try:
+                return self.responder(200, json.dumps({"redes": wifi_salvos()}), "application/json")
+            except OSError as e:
+                return self.responder(500, "Erro no NetworkManager: %s" % e, "text/plain; charset=utf-8")
+        if rota == "/api/atualizar":
+            return self.responder(200, json.dumps(estado_atualizacao()), "application/json")
         self.responder(404, "nao encontrado", "text/plain; charset=utf-8")
 
     def do_POST(self):
@@ -1250,6 +1498,32 @@ class Handler(BaseHTTPRequestHandler):
             except OSError as e:
                 return self.responder(500, "erro ao salvar: %s" % e, "text/plain; charset=utf-8")
             return self.responder(200, self.json_ajustes(), "application/json")
+
+        if rota == "/api/wifi/adicionar":
+            try:
+                dados = json.loads((self.ler_corpo(4096) or b"").decode("utf-8"))
+                ssid, senha = str(dados.get("ssid", "")), str(dados.get("senha", ""))
+            except (ValueError, UnicodeDecodeError, AttributeError):
+                return self.responder(400, "dados invalidos", "text/plain; charset=utf-8")
+            erro = wifi_adicionar(ssid, senha)
+            if erro:
+                return self.responder(400, erro, "text/plain; charset=utf-8")
+            return self.responder(200, "ok", "text/plain; charset=utf-8")
+
+        if rota == "/api/wifi/remover":
+            uuid = parse_qs(urlparse(self.path).query).get("uuid", [""])[0]
+            if not RE_UUID.match(uuid):
+                return self.responder(400, "rede invalida", "text/plain; charset=utf-8")
+            erro = wifi_remover(uuid)
+            if erro:
+                return self.responder(400, erro, "text/plain; charset=utf-8")
+            return self.responder(200, "ok", "text/plain; charset=utf-8")
+
+        if rota == "/api/atualizar":
+            erro = iniciar_atualizacao()
+            if erro:
+                return self.responder(409, erro, "text/plain; charset=utf-8")
+            return self.responder(200, "ok", "text/plain; charset=utf-8")
 
         if rota in ("/api/sistema/desligar", "/api/sistema/reiniciar"):
             desligar = rota.endswith("desligar")
