@@ -108,6 +108,34 @@ def chave_ordem(nome):
     return "".join(c for c in s if not unicodedata.combining(c)).casefold()
 
 
+TROCAS = {"–": "-", "—": "-", "‘": "'", "’": "'", "´": "'"}
+
+
+def sem_acento(texto):
+    """'Canção é Fé' -> 'Cancao e Fe'. A pasta das cifras fica na particao FAT
+    do cartao SD, que nao aceita bem acentos/ç no nome; entao o nome e salvo
+    so com letras simples (o conteudo do arquivo continua com acentos)."""
+    s = unicodedata.normalize("NFKD", texto or "")
+    s = "".join(TROCAS.get(c, c) for c in s if not unicodedata.combining(c))
+    s = "".join(c for c in s if 32 <= ord(c) < 127)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def corrigir_nome(n):
+    """Arquivo copiado direto no cartao (ex.: pelo Windows) com acento no nome
+    aparece com caracteres invalidos no Linux: renomeia para a versao sem acento."""
+    if not any("\udc80" <= c <= "\udcff" for c in n):
+        return n
+    novo = nome_valido(sem_acento(os.fsencode(n).decode("cp1252", "replace")))
+    if not novo or os.path.exists(os.path.join(PASTA, novo)):
+        return None
+    try:
+        os.rename(os.path.join(PASTA, n), os.path.join(PASTA, novo))
+    except OSError:
+        return None
+    return novo
+
+
 def listar():
     itens = []
     try:
@@ -116,6 +144,9 @@ def listar():
         return itens
     for n in nomes:
         if n.startswith(".") or not n.lower().endswith(".txt"):
+            continue
+        n = corrigir_nome(n)
+        if not n:
             continue
         p = os.path.join(PASTA, n)
         if os.path.isfile(p):
@@ -776,6 +807,10 @@ Se não conectar, toque em <b>Esquecer</b>, coloque o pedal em pareamento de nov
 var arquivos = [];
 function $(id){ return document.getElementById(id); }
 function norm(s){ return s.normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').toLowerCase(); }
+function semAcento(s){
+  return s.normalize('NFKD').replace(/[\\u0300-\\u036f]/g,'').replace(/[\\u2013\\u2014]/g,'-')
+          .replace(/[\\u2018\\u2019\\u00b4]/g,"'").replace(/[^\\x20-\\x7e]/g,'').replace(/\\s+/g,' ').trim();
+}
 function tamanho(b){ return b < 1024 ? b + ' B' : (b/1024).toFixed(1) + ' KB'; }
 async function api(url, opt){
   var r = await fetch(url, Object.assign({credentials:'same-origin'}, opt || {}));
@@ -815,12 +850,13 @@ async function enviar(files){
     var f = files[i];
     if (!/\\.txt$/i.test(f.name)) { msg(f.name + ': só arquivos .txt', false); continue; }
     if (f.size > %(max)d) { msg(f.name + ': arquivo grande demais', false); continue; }
-    var existe = arquivos.some(function(a){ return a.nome.toLowerCase() === f.name.toLowerCase(); });
-    if (existe && !confirm('"' + f.name + '" já existe. Substituir?')) continue;
+    var salvo = semAcento(f.name);
+    var existe = arquivos.some(function(a){ return a.nome.toLowerCase() === salvo.toLowerCase(); });
+    if (existe && !confirm('"' + salvo + '" já existe. Substituir?')) continue;
     try {
       var r = await api('/api/enviar?nome=' + encodeURIComponent(f.name), {method:'POST', body:f});
       var t = await r.text();
-      msg(r.ok ? 'Enviado: ' + f.name : f.name + ': ' + t, r.ok);
+      msg(r.ok ? 'Enviado: ' + t : f.name + ': ' + t, r.ok);
     } catch (e) { if (e.message !== 'login') msg(f.name + ': falha no envio', false); }
   }
   $('arq').value = '';
@@ -1174,7 +1210,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.responder(401, "login necessario", "text/plain; charset=utf-8")
 
         if rota == "/api/enviar":
-            nome = self.nome_da_url()
+            q = parse_qs(urlparse(self.path).query)
+            nome = nome_valido(sem_acento(q.get("nome", [""])[0]))
             if not nome:
                 return self.responder(400, "nome de arquivo invalido (use .txt, sem / \\ : * ? \" < > |)",
                                       "text/plain; charset=utf-8")
@@ -1185,7 +1222,7 @@ class Handler(BaseHTTPRequestHandler):
                 salvar(nome, dados)
             except OSError as e:
                 return self.responder(500, "erro ao salvar: %s" % e, "text/plain; charset=utf-8")
-            return self.responder(200, "ok", "text/plain; charset=utf-8")
+            return self.responder(200, nome, "text/plain; charset=utf-8")
 
         if rota == "/api/apagar":
             nome = self.nome_da_url()
@@ -1215,7 +1252,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.responder(200, self.json_ajustes(), "application/json")
 
         if rota in ("/api/sistema/desligar", "/api/sistema/reiniciar"):
-            comando = "poweroff" if rota.endswith("desligar") else "reboot"
+            desligar = rota.endswith("desligar")
 
             def executar():
                 time.sleep(1.5)  # da tempo da resposta chegar no celular
@@ -1223,7 +1260,12 @@ class Handler(BaseHTTPRequestHandler):
                     os.sync()
                 except AttributeError:
                     pass
-                _rodar(["systemctl", comando], 30)
+                if desligar:
+                    cod, _, _ = _rodar(["sudo", "shutdown", "0"], 30)
+                    if cod != 0:  # sem sudo: tenta direto
+                        _rodar(["systemctl", "poweroff"], 30)
+                else:
+                    _rodar(["systemctl", "reboot"], 30)
             threading.Thread(target=executar, daemon=True).start()
             return self.responder(200, "ok", "text/plain; charset=utf-8")
 

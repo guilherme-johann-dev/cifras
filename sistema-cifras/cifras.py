@@ -291,6 +291,15 @@ def chave_ordem(nome):
     return sem_acento.casefold()
 
 
+def exibir(nome):
+    """Nome para mostrar na tela. Arquivo com acento copiado direto no cartao
+    (particao FAT) pode vir com caracteres invalidos, que travariam o desenho."""
+    nome = os.path.splitext(nome)[0]
+    if any("\udc80" <= c <= "\udcff" for c in nome):
+        nome = os.fsencode(nome).decode("cp1252", "replace")
+    return nome
+
+
 def listar_cifras(pasta):
     try:
         nomes = [n for n in os.listdir(pasta)
@@ -345,27 +354,22 @@ def linha_titulo(linha):
 
 
 def paginar(linhas, por_pagina):
-    """Divide em paginas, preferindo quebrar em linhas vazias e nunca
-    separando uma linha de acordes da letra logo abaixo."""
+    """Divide em paginas enchendo a tela toda (sem deixar espaco em branco no
+    fim da pagina). So recua poucas linhas para nunca separar uma linha de
+    acordes da letra logo abaixo nem deixar um titulo tipo "[Refrao]" sozinho
+    no fim da pagina."""
     paginas = []
     i, n = 0, len(linhas)
     while i < n:
-        fim = min(i + por_pagina, n)
+        cheia = min(i + por_pagina, n)
+        fim = cheia
         if fim < n:
-            quebra = None
-            # procura uma linha vazia na metade final da pagina
-            # (sem deixar um titulo tipo "[Refrao]" sozinho no fim da pagina)
-            for j in range(fim, i + por_pagina // 2, -1):
-                if not linhas[j].strip() and not linha_titulo(linhas[j - 1]):
-                    quebra = j
-                    break
-            if quebra is not None:
-                fim = quebra
-            else:
-                while fim - 1 > i and (linha_de_acordes(linhas[fim - 1])
-                                       or linha_titulo(linhas[fim - 1])
-                                       or not linhas[fim - 1].strip()):
-                    fim -= 1
+            while fim - 1 > i and (linha_de_acordes(linhas[fim - 1])
+                                   or linha_titulo(linhas[fim - 1])
+                                   or not linhas[fim - 1].strip()):
+                fim -= 1
+            if fim - i < max(1, por_pagina // 2):
+                fim = cheia  # trecho estranho (so acordes?): usa a pagina cheia
         paginas.append(linhas[i:fim])
         i = fim
         while i < n and not linhas[i].strip():
@@ -501,7 +505,7 @@ class App:
             linhas = ler_texto(os.path.join(self.pasta, nome))
         except OSError as e:
             linhas = ["Erro ao abrir o arquivo:", str(e)]
-        self.cifra_nome = os.path.splitext(nome)[0]
+        self.cifra_nome = exibir(nome)
         mx, my = CONFIG["MARGEM_X"], CONFIG["MARGEM_Y"]
         rodape = fonte(CONFIG["FONTE_RODAPE"], False).get_linesize() + 2
         self.fonte_cifra = fonte_que_cabe(linhas, self.w - 2 * mx)
@@ -643,7 +647,7 @@ class App:
 
         for i in range(self.topo, min(n, self.topo + visiveis)):
             y = my + (i - self.topo) * alt
-            nome = cortar(os.path.splitext(self.arquivos[i])[0], f, self.w - 2 * mx - 8)
+            nome = cortar(exibir(self.arquivos[i]), f, self.w - 2 * mx - 8)
             if i == self.sel:
                 pygame.draw.rect(self.surf, BRANCO, (0, y, self.w, alt))
                 img = f.render(nome, True, PRETO, BRANCO)
