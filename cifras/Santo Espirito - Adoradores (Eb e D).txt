@@ -75,44 +75,23 @@ Eb/G                 Ab                        D/F#                 G
         Bb        Eb  Eb/Bb                            A        D  D/A
 Nós queremos receber                           Nós queremos receber
                                                
-[Terceira Parte]                               [Terceira Parte]
-                                               
-E/G#                                           D#/G
-     Venha a nós o Teu                              Venha a nós o Teu
-                                               
-Seja feito o Teu querer                        Seja feito o Teu querer
-                                               
-Tua unção, Tua bênção                          Tua unção, Tua bênção
-                                               
-Nós queremos receber                           Nós queremos receber
-E/G#                    A                      D#/G                    G#
-     Venha a nós o Teu reino                        Venha a nós o Teu reino
-      B              C#m7                            A#              Cm7
-Seja feito o Teu querer                        Seja feito o Teu querer
-E/G#                 A                         D#/G                 G#
-     Tua unção, Tua bênção                          Tua unção, Tua bênção
-        B         A                                    A#         G#
-Nós queremos receber                           Nós queremos receber
-                                               
-( B/A  A  E/A  A9 )                            ( A#/G#  G#  D#/G#  G#9 )
-                                               
 [Refrão Final]                                 [Refrão Final]
-                                               
+
 Santo Espírito enche este lugar                Santo Espírito enche este lugar
-                           B4                                             A#4
+                           Bb4                                            A4
 Enche este lugar, vive em nós                  Enche este lugar, vive em nós
-         E9/G#  A9  E4/B          C#m7                  D#9/G  G#9  D#4/A#          Cm7
+         Eb9/G  Ab9 Eb4/Bb        Cm7                   D9/F#  G9   D4/A            Bm7
 Santo Espí___rito   enche este lugar           Santo Espí___rito   enche este lugar
-E9/G#         A7M   B4      C#m  E9/G#         D#9/G         G#7M   A#4      Cm  D#9/G
+Eb9/G         Ab7M  Bb4     Cm   Eb9/G         D9/F#         G7M    A4       Bm  D9/F#
 Enche este lugar,  vive em nós                 Enche este lugar,  vive em nós
-F#m           E/G#                             Fm           D#/G
+Fm            Eb/G                             Em           D/F#
 Enche este lugar                               Enche este lugar
-A             C#m7                             G#             Cm7
+Ab            Cm7                              G              Bm7
 Enche este lugar                               Enche este lugar
-F#m      F#m/E  E/D  A  B/A  A                 Fm      Fm/D#  D#/C#  G#  A#/G#  G#
+Fm       Fm/Eb  Eb/Db Ab Bb/Ab Ab              Em      Em/D   D/C    G   A/G    G
 Enche este   lugar                             Enche este   lugar
-         E                                              D#
+         Eb                                             D
 Vive em nós                                    Vive em nós
-                                               
-[Final] E  A  C#m  B                           [Final] D#  G#  Cm  A#
-        E  A  C#m  B  E                                D#  G#  Cm  A#  D#
+
+[Final] Eb Ab Cm   Bb                          [Final] D   G   Bm  A
+        Eb Ab Cm   Bb Eb                               D   G   Bm  A   D
