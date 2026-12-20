@@ -102,7 +102,7 @@ Se o celular disser que a rede não tem internet, escolha **manter conectado**
 (e, se precisar, desligue os dados móveis).
 Trocar a senha da página: `sudo python3 /opt/cifras/cifras-web.py --definir-senha`.
 Trocar a senha do Wi‑Fi: `sudo HOTSPOT_SENHA="nova" bash /boot/firmware/sistema-cifras/instalar.sh`.
-Usar o Wi‑Fi de casa em vez do hotspot: `HOTSPOT = 0` no `cifras.conf` (ou na aba **Ajustes**) e reiniciar.
+Usar o Wi‑Fi de casa em vez do hotspot: aba **Sistema → Wi‑Fi de casa → Conectar**, ou `HOTSPOT = 0` no `cifras.conf` (ou na aba **Ajustes**) e reiniciar.
 Se ao ligar nenhuma rede salva conectar em 1 minuto, o hotspot liga sozinho (no próximo boot ele tenta o Wi‑Fi de novo).
 
 **Nome da página:** `http://cifras.local` vale no Wi‑Fi de casa e na rede **Cifras**. Para usar outro

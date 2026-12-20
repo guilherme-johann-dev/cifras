@@ -620,6 +620,89 @@ def wifi_remover(uuid):
     return None if cod == 0 else "Erro ao apagar: %s" % err
 
 
+WIFI_PEDIDO = "/run/cifras/wifi-conectar"     # lido pelo hotspot.sh
+WIFI_RESULTADO = "/run/cifras/wifi-resultado"  # escrito pelo hotspot.sh
+
+
+def wifi_estado():
+    """Redes salvas + o que o wlan0 esta usando agora."""
+    redes = wifi_salvos()
+    _, out, _ = _rodar(["nmcli", "-t", "-f", "UUID,DEVICE,STATE", "con", "show", "--active"], 10)
+    ativas = [c[0] for c in map(_nm_campos, out.splitlines())
+              if len(c) >= 3 and c[1] == "wlan0" and c[2] == "activated"]
+    for r in redes:
+        r["conectada"] = r["uuid"] in ativas
+    hotspot = (not any(r["conectada"] for r in redes) and
+               _rodar(["systemctl", "is-active", "--quiet", "cifras-hotspot.service"], 5)[0] == 0)
+    return {"redes": redes, "hotspot": hotspot, "erro": _ler(WIFI_RESULTADO)}
+
+
+def _ler_iw(texto):
+    """Saida do 'iw scan' -> [(ssid, sinal 0-100, tem senha)]."""
+    redes = []
+    for bloco in re.split(r"(?m)^BSS ", texto)[1:]:
+        m = re.search(r"(?m)^\s+SSID: (.*)$", bloco)
+        if not m:
+            continue
+        ssid = re.sub(rb"\\x([0-9a-fA-F]{2})", lambda x: bytes([int(x.group(1), 16)]),
+                      m.group(1).encode("utf-8")).decode("utf-8", "replace")
+        s = re.search(r"signal: (-?[\d.]+)", bloco)
+        sinal = max(0, min(100, int(2 * (float(s.group(1)) + 100)))) if s else 0
+        redes.append((ssid, sinal, bool(re.search(r"(?m)^\s+(RSN|WPA):|Privacy", bloco))))
+    return redes
+
+
+def wifi_procurar():
+    """Redes por perto. Com o hotspot ligado o NetworkManager nao controla o wlan0,
+    entao a busca e feita pelo iw sem derrubar o hotspot. Levanta OSError se falhar."""
+    achadas = []
+    cod, out, _ = _rodar(["nmcli", "-t", "-f", "SSID,SIGNAL,SECURITY", "dev", "wifi", "list",
+                          "ifname", "wlan0", "--rescan", "yes"], 25)
+    if cod == 0:
+        for c in map(_nm_campos, out.splitlines()):
+            if len(c) >= 3:
+                achadas.append((c[0], int(c[1]) if c[1].isdigit() else 0, c[2] not in ("", "--")))
+    if not achadas:
+        cod, out, err = _rodar(["iw", "dev", "wlan0", "scan", "ap-force"], 25)
+        if cod != 0:
+            raise OSError(err or "o Wi-Fi nao respondeu")
+        achadas = _ler_iw(out)
+    proprio = _ler("/etc/cifras/hotspot-nome")
+    melhores = {}
+    for ssid, sinal, senha in achadas:
+        if ssid.strip("\0 ") and ssid != proprio and sinal >= melhores.get(ssid, (-1,))[0]:
+            melhores[ssid] = (sinal, senha)
+    return [{"ssid": k, "sinal": v[0], "senha": v[1]}
+            for k, v in sorted(melhores.items(), key=lambda i: -i[1][0])]
+
+
+def wifi_trocar(uuid):
+    """Conecta na rede salva 'uuid', ou liga a rede propria se uuid for vazio. Quem faz
+    a troca e o hotspot.sh (se nao conectar, ele liga o hotspot de novo)."""
+    if atualizacao_rodando():
+        return "Espere a atualizacao terminar."
+    try:
+        if uuid and uuid not in [r["uuid"] for r in wifi_salvos()]:
+            return "Rede nao encontrada."
+        valores = ler_ajustes()
+        valores["HOTSPOT"] = 0 if uuid else 1
+        salvar_ajustes(valores)
+        if uuid:
+            os.makedirs(os.path.dirname(WIFI_PEDIDO), exist_ok=True)
+            with open(WIFI_PEDIDO, "w") as f:
+                f.write(uuid)
+        elif os.path.exists(WIFI_PEDIDO):
+            os.remove(WIFI_PEDIDO)
+    except OSError as e:
+        return "Erro: %s" % e
+
+    def executar():
+        time.sleep(1.5)  # da tempo da resposta chegar no celular
+        _rodar(["systemctl", "--no-block", "restart", "cifras-hotspot.service"], 15)
+    threading.Thread(target=executar, daemon=True).start()
+    return None
+
+
 # ----------------------------------------------------------------------------
 # Nome da pagina na rede (http://cifras.local). Quem aplica e o nome-local.sh:
 # avahi (Wi-Fi de casa, cabo e hotspot) e dnsmasq (hotspot).
@@ -961,9 +1044,12 @@ PAGINA_PRINCIPAL = """<!doctype html><html lang="pt-BR"><head><meta charset="utf
 <header><h1>Cifras</h1><nav><button class="aba ativa" id="abaCifras">Músicas</button><button class="aba" id="abaPedal">Pedal</button><button class="aba" id="abaAjustes">Ajustes</button><button class="aba" id="abaSistema">Sistema</button><a href="/sair">Sair</a></nav></header>
 <main id="sistema" hidden>
 <div class="cartao"><h2>Wi-Fi de casa (internet)</h2>
-<p class="dica">Redes que o Raspberry usa para entrar na internet na hora de <b>atualizar</b>
-(ou quando a rede própria está desligada em Ajustes). Com a rede "Cifras" ligada elas ficam guardadas, sem uso.</p>
+<p id="wfAtual"></p>
+<p class="dica">Toque em <b>Conectar</b> para o Raspberry usar o Wi-Fi de casa no lugar da rede "Cifras".
+Se não conseguir, a rede "Cifras" liga de novo sozinha. As redes salvas também são usadas para <b>atualizar</b>.</p>
 <ul id="wfLista"><li class="vazio">Carregando...</li></ul>
+<div class="botoes" style="margin-top:12px"><button type="button" id="wfProcurar">Procurar redes</button><button type="button" class="sec" id="wfHotspot" hidden>Voltar para a rede "Cifras"</button></div>
+<ul id="wfAchadas"></ul>
 <form id="wfForm" class="form">
 <label for="wfSsid">Nome da rede (como aparece no celular)</label>
 <input type="text" id="wfSsid" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" required>
@@ -971,7 +1057,7 @@ PAGINA_PRINCIPAL = """<!doctype html><html lang="pt-BR"><head><meta charset="utf
 <input type="password" id="wfSenha" maxlength="63" autocomplete="new-password">
 <label class="check"><input type="checkbox" id="wfMostrar"> mostrar a senha</label>
 <p id="wfMsg" class="msg" hidden></p>
-<div class="botoes"><button type="submit" id="wfSalvar">Salvar rede</button></div>
+<div class="botoes"><button type="submit" id="wfSalvar">Salvar e conectar</button><button type="button" class="sec" id="wfSoSalvar">Só salvar</button></div>
 </form>
 </div>
 <div class="cartao"><h2>Endereço da página</h2>
@@ -1374,19 +1460,67 @@ async function wfCarregar(){
   var r; try { r = await api('/api/wifi'); } catch (e) { return; }
   var ul = $('wfLista'); ul.textContent = '';
   if (!r.ok) { caixaMsg('wfMsg', await r.text(), false); return; }
-  wfRedes = (await r.json()).redes;
+  var est = await r.json(), usando = est.redes.find(function(w){ return w.conectada; });
+  wfRedes = est.redes;
+  $('wfAtual').textContent = usando ? 'Conectado no Wi-Fi "' + usando.ssid + '".'
+    : est.hotspot ? 'Usando a rede própria "Cifras".' : 'Wi-Fi desconectado.';
+  $('wfHotspot').hidden = est.hotspot;
+  if (est.erro && !$('wfMsg').textContent) caixaMsg('wfMsg', est.erro, false);
   wfRedes.forEach(function(w){
     var li = document.createElement('li');
     var b = document.createElement('b'); b.className = 'nome'; b.textContent = w.ssid;
     var x = document.createElement('button'); x.className = 'perigo'; x.textContent = 'Esquecer';
     x.onclick = function(){ wfRemover(w); };
-    li.append(b, x); ul.append(li);
+    if (w.conectada) {
+      var t = document.createElement('span'); t.className = 'tag verde'; t.textContent = 'conectada'; li.append(b, t, x);
+    } else {
+      var c = document.createElement('button'); c.textContent = 'Conectar';
+      c.onclick = function(){ wfConectar(w); }; li.append(b, c, x);
+    }
+    ul.append(li);
   });
   if (!wfRedes.length) {
     var li = document.createElement('li'); li.className = 'vazio';
     li.textContent = 'Nenhuma rede salva. Adicione o Wi-Fi de casa abaixo.'; ul.append(li);
   }
 }
+async function wfTrocar(url, aviso, pronto){
+  if (!confirm(aviso)) return;
+  caixaMsg('wfMsg', 'Aguarde...');
+  try {
+    var r = await api(url, {method: 'POST'});
+    caixaMsg('wfMsg', r.ok ? pronto : await r.text(), r.ok);
+  } catch (e) { if (e.message !== 'login') caixaMsg('wfMsg', 'Falha ao falar com o Raspberry.', false); }
+}
+function wfEndereco(){ return $('nmAtual').href || 'http://cifras.local'; }
+function wfConectar(w){
+  return wfTrocar('/api/wifi/conectar?uuid=' + encodeURIComponent(w.uuid),
+    'Conectar o Raspberry no Wi-Fi "' + w.ssid + '"? A rede atual desliga e esta página sai do ar.',
+    'Conectando... Coloque o celular no Wi-Fi "' + w.ssid + '" e abra ' + wfEndereco() +
+    '. Se a rede "Cifras" aparecer de novo em uns 3 minutos, não deu certo: conecte nela para ver o motivo.');
+}
+$('wfHotspot').onclick = function(){
+  wfTrocar('/api/wifi/hotspot', 'Desligar o Wi-Fi de casa e ligar a rede própria "Cifras"?',
+    'Trocando... Conecte o celular na rede "Cifras" e abra ' + wfEndereco() + '.');
+};
+$('wfProcurar').onclick = async function(){
+  var bt = this, ul = $('wfAchadas'); bt.disabled = true; bt.textContent = 'Procurando...'; ul.textContent = '';
+  try {
+    var r = await api('/api/wifi/procurar');
+    if (!r.ok) caixaMsg('wfMsg', await r.text(), false);
+    else {
+      var redes = await r.json(); caixaMsg('wfMsg', redes.length ? '' : 'Nenhuma rede encontrada. Digite o nome abaixo.', false);
+      redes.forEach(function(w){
+        var li = document.createElement('li'), b = document.createElement('button'), s = document.createElement('span');
+        b.type = 'button'; b.className = 'nome'; b.textContent = w.ssid;
+        s.className = 'tam'; s.textContent = (w.senha ? 'com senha' : 'aberta') + ' - sinal ' + w.sinal;
+        b.onclick = function(){ $('wfSsid').value = w.ssid; $('wfSenha').value = ''; $(w.senha ? 'wfSenha' : 'wfSalvar').focus(); };
+        li.append(b, s); ul.append(li);
+      });
+    }
+  } catch (e) { if (e.message !== 'login') caixaMsg('wfMsg', 'A busca falhou. Digite o nome da rede abaixo.', false); }
+  bt.disabled = false; bt.textContent = 'Procurar redes';
+};
 async function wfRemover(w){
   if (!confirm('Esquecer a rede "' + w.ssid + '"?')) return;
   try {
@@ -1396,8 +1530,10 @@ async function wfRemover(w){
   wfCarregar();
 }
 $('wfMostrar').onchange = function(){ $('wfSenha').type = this.checked ? 'text' : 'password'; };
-$('wfForm').onsubmit = async function(ev){
-  ev.preventDefault();
+$('wfForm').onsubmit = function(ev){ ev.preventDefault(); wfGravar(true); };
+$('wfSoSalvar').onclick = function(){ if ($('wfForm').reportValidity()) wfGravar(false); };
+async function wfGravar(conectar){
+  var salva = false;
   var ssid = $('wfSsid').value.trim(), senha = $('wfSenha').value;
   if (senha && (senha.length < 8 || senha.length > 63)) { caixaMsg('wfMsg', 'A senha do Wi-Fi tem de 8 a 63 caracteres.', false); return; }
   if (!senha && !confirm('Salvar a rede "' + ssid + '" sem senha (rede aberta)?')) return;
@@ -1406,13 +1542,15 @@ $('wfForm').onsubmit = async function(ev){
     var r = await api('/api/wifi/adicionar', {method: 'POST', headers: {'Content-Type': 'application/json'},
                                              body: JSON.stringify({ssid: ssid, senha: senha})});
     if (r.ok) {
-      caixaMsg('wfMsg', 'Rede "' + ssid + '" salva. Ela será usada na próxima atualização.', true);
+      caixaMsg('wfMsg', 'Rede "' + ssid + '" salva.', true); salva = true;
       $('wfSsid').value = ''; $('wfSenha').value = '';
     } else caixaMsg('wfMsg', await r.text(), false);
   } catch (e) { if (e.message !== 'login') caixaMsg('wfMsg', 'Falha ao falar com o Raspberry.', false); }
   $('wfSalvar').disabled = false;
-  wfCarregar();
-};
+  await wfCarregar();
+  var w = wfRedes.find(function(x){ return x.ssid === ssid; });
+  if (salva && conectar && w) await wfConectar(w);
+}
 
 /* ---------- Nome da pagina (cifras.local) ---------- */
 function nmMostrar(e){
@@ -1637,9 +1775,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.responder(200, self.json_ajustes(), "application/json")
         if rota == "/api/wifi":
             try:
-                return self.responder(200, json.dumps({"redes": wifi_salvos()}), "application/json")
+                return self.responder(200, json.dumps(wifi_estado()), "application/json")
             except OSError as e:
                 return self.responder(500, "Erro no NetworkManager: %s" % e, "text/plain; charset=utf-8")
+        if rota == "/api/wifi/procurar":
+            try:
+                return self.responder(200, json.dumps(wifi_procurar()), "application/json")
+            except OSError as e:
+                return self.responder(500, "Nao consegui procurar (%s). Digite o nome da rede." % e,
+                                      "text/plain; charset=utf-8")
         if rota == "/api/nome":
             return self.responder(200, json.dumps(estado_nome_local()), "application/json")
         if rota == "/api/atualizar":
@@ -1723,6 +1867,17 @@ class Handler(BaseHTTPRequestHandler):
             erro = wifi_adicionar(ssid, senha)
             if erro:
                 return self.responder(400, erro, "text/plain; charset=utf-8")
+            return self.responder(200, "ok", "text/plain; charset=utf-8")
+
+        if rota in ("/api/wifi/conectar", "/api/wifi/hotspot"):
+            uuid = ""
+            if rota.endswith("conectar"):
+                uuid = parse_qs(urlparse(self.path).query).get("uuid", [""])[0]
+                if not RE_UUID.match(uuid):
+                    return self.responder(400, "rede invalida", "text/plain; charset=utf-8")
+            erro = wifi_trocar(uuid)
+            if erro:
+                return self.responder(409, erro, "text/plain; charset=utf-8")
             return self.responder(200, "ok", "text/plain; charset=utf-8")
 
         if rota == "/api/wifi/remover":

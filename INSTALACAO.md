@@ -230,7 +230,11 @@ Vale na hora, na rede **Cifras** e no Wi‑Fi de casa; o IP continua funcionando
 
 **SSH com o hotspot ligado:** conecte o PC no Wi‑Fi **Cifras** e use `ssh pi@10.42.0.1`.
 
-**Voltar a usar o Wi‑Fi de casa** (ex.: para ter internet): no cartão, em `bootfs\cifras\cifras.conf`,
+**Usar o Wi‑Fi de casa** (ex.: para ter internet): aba **Sistema → Wi‑Fi de casa**, toque em **Procurar redes**,
+escolha a rede, digite a senha e toque em **Salvar e conectar**. A rede **Cifras** desliga: coloque o celular no mesmo
+Wi‑Fi e abra **http://cifras.local**. Se não conectar, a rede **Cifras** volta sozinha em uns 3 minutos.
+Para voltar, use o botão **Voltar para a rede "Cifras"**.
+Também dá pelo cartão: em `bootfs\cifras\cifras.conf`,
 apague o `#` da linha `HOTSPOT = 0` e reinicie. Para o hotspot voltar, coloque o `#` de novo.
 Se ao ligar nenhuma rede salva conectar em 1 minuto (senha errada, roteador longe…), a rede **Cifras** liga sozinha
 e você continua acessando a página. No próximo boot ele tenta o Wi‑Fi de casa de novo.
@@ -275,7 +279,7 @@ Ou edite `bootfs\cifras\cifras.conf` no Bloco de Notas (apague o `#` da linha qu
 
 **Pela página (mais fácil):** aba **Sistema**.
 
-1. Em **Wi‑Fi de casa**, digite o nome e a senha da rede de casa e toque em **Salvar rede**
+1. Em **Wi‑Fi de casa**, digite o nome e a senha da rede de casa e toque em **Só salvar**
    (só precisa fazer uma vez).
 2. Toque em **Atualizar pela internet**. O Raspberry desliga a rede **Cifras**, conecta no
    Wi‑Fi de casa, baixa a versão nova do GitHub, instala e liga a rede **Cifras** de novo

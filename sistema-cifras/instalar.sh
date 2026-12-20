@@ -17,7 +17,7 @@ CONFIG="$BOOT/config.txt"
 CMDLINE="$BOOT/cmdline.txt"
 PASTA="$BOOT/cifras"
 
-PACOTES="python3-pygame fonts-dejavu-core bluez rfkill network-manager dnsmasq-base avahi-daemon hostapd bluez-tools"
+PACOTES="python3-pygame fonts-dejavu-core bluez rfkill network-manager dnsmasq-base avahi-daemon hostapd bluez-tools iw"
 echo "==> [1/6] Instalando pacotes..."
 faltando=""
 for p in $PACOTES; do

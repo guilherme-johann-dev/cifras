@@ -16,6 +16,11 @@ DIR=/etc/cifras
 IFACE=wlan0
 IP=10.42.0.1
 ESPERA_WIFI=60
+PEDIDO=/run/cifras/wifi-conectar    # uuid da rede escolhida na pagina (botao Conectar)
+RESULTADO=/run/cifras/wifi-resultado # motivo da falha, para a pagina mostrar
+
+mkdir -p /run/cifras
+rm -f "$RESULTADO"
 
 # 0 = conectou em alguma rede Wi-Fi salva; 1 = nao conectou
 conectar_wifi() {
@@ -24,6 +29,17 @@ conectar_wifi() {
     if ! nmcli -t -f TYPE con show 2>/dev/null | grep -qx "802-11-wireless"; then
         echo "Nenhuma rede Wi-Fi salva"
         return 1
+    fi
+    if [ -f "$PEDIDO" ]; then
+        uuid="$(cat "$PEDIDO")"
+        rm -f "$PEDIDO"
+        for _ in 1 2 3 4; do  # logo depois do hotspot a rede pode demorar a aparecer
+            sleep 3
+            nmcli dev wifi rescan ifname "$IFACE" >/dev/null 2>&1
+            sleep 2
+            nmcli -w 30 con up uuid "$uuid" ifname "$IFACE" && return 0
+        done
+        echo "Nao consegui conectar na rede escolhida (confira a senha e o sinal)." > "$RESULTADO"
     fi
     for ((i = 0; i < ESPERA_WIFI; i += 2)); do
         nmcli -t -f DEVICE,STATE dev 2>/dev/null | grep -qx "$IFACE:connected" && return 0
@@ -71,7 +87,6 @@ ip addr flush dev "$IFACE"
 ip link set "$IFACE" up
 ip addr add "$IP/24" dev "$IFACE"
 
-mkdir -p /run/cifras
 # enderecos para os celulares (DHCP) e nome da pagina (dnsmasq-hosts, ver nome-local.sh)
 dnsmasq --keep-in-foreground --conf-file="$DIR/dnsmasq.conf" &
 
