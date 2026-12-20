@@ -237,6 +237,7 @@ def cortar(texto, f, largura):
 # Leitura e paginacao das cifras
 # ----------------------------------------------------------------------------
 ARQ_HOTSPOT = "/etc/cifras/hotspot-nome"
+ARQ_NOME_LOCAL = "/etc/cifras/nome-local"  # escrito pelo nome-local.sh
 IP_HOTSPOT = "10.42.0.1"
 
 
@@ -276,6 +277,12 @@ def texto_endereco(ip):
     """Texto do rodape: rede Wi-Fi do hotspot + endereco da pagina."""
     if not ip:
         return ""
+    try:
+        with open(ARQ_NOME_LOCAL, encoding="utf-8") as f:
+            nome = f.read().strip()
+    except OSError:
+        nome = ""
+    endereco = "http://%s.local (ou %s)" % (nome, ip) if nome else "http://%s" % ip
     if ip == IP_HOTSPOT:
         try:
             with open(ARQ_HOTSPOT, encoding="utf-8") as f:
@@ -283,8 +290,8 @@ def texto_endereco(ip):
         except OSError:
             rede = ""
         if rede:
-            return "Wi-Fi \"%s\" -> http://%s" % (rede, ip)
-    return "Pagina: http://%s" % ip
+            return "Wi-Fi \"%s\" -> %s" % (rede, endereco)
+    return "Pagina: %s" % endereco
 
 
 def chave_ordem(nome):
@@ -426,7 +433,7 @@ class App:
         self.sel = 0
         self.topo = 0
         self.status_pedal = ""
-        self.ip = ip_local()
+        self.endereco = texto_endereco(ip_local())
         self.ultimo_tick = 0.0
         self.cifra_nome = ""
         self.paginas = [[[]]]  # paginas -> colunas -> linhas
@@ -495,9 +502,9 @@ class App:
         if self.recarregar_config():
             return True
         mudou = self.ler_status_pedal()
-        ip = ip_local()
-        if ip != self.ip:
-            self.ip = ip
+        endereco = texto_endereco(ip_local())
+        if endereco != self.endereco:
+            self.endereco = endereco
             mudou = True
         if self.modo == "lista":
             mudou = self.escanear() or mudou
@@ -679,7 +686,7 @@ class App:
             for k, m in enumerate(msgs):
                 self.surf.blit(f.render(cortar(m, f, self.w - 2 * mx), True, BRANCO, PRETO),
                                (mx, my + k * alt))
-            self.rodape(texto_endereco(self.ip), self.status_pedal)
+            self.rodape(self.endereco, self.status_pedal)
             return
 
         if self.sel < self.topo:
@@ -699,8 +706,8 @@ class App:
             self.surf.blit(img, (mx + 4, y + (alt - img.get_height()) // 2))
 
         esquerda = "%d / %d" % (self.sel + 1, n)
-        if self.ip:
-            esquerda += "     " + texto_endereco(self.ip)
+        if self.endereco:
+            esquerda += "     " + self.endereco
         self.rodape(esquerda, self.status_pedal)
 
     def vao_colunas(self):

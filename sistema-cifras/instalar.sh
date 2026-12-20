@@ -52,7 +52,7 @@ fi
 
 echo "==> [2/6] Copiando o programa para /opt/cifras..."
 install -d /opt/cifras
-for arq in cifras.py pedal-bluetooth.sh cifras-web.py hotspot.sh atualizar.sh; do
+for arq in cifras.py pedal-bluetooth.sh cifras-web.py hotspot.sh atualizar.sh nome-local.sh; do
     install -m 755 "$ORIGEM/$arq" "/opt/cifras/$arq"
     # remove quebras de linha do Windows (CRLF), se houver
     sed -i 's/\r$//' "/opt/cifras/$arq"
@@ -274,8 +274,7 @@ pid-file=
 user=root
 no-resolv
 no-hosts
-address=/cifras.local/10.42.0.1
-address=/cifras/10.42.0.1
+addn-hosts=/etc/cifras/dnsmasq-hosts
 EOF
 
 echo "$HOTSPOT_NOME" > /etc/cifras/hotspot-nome
@@ -292,6 +291,8 @@ systemctl enable cifras.service cifras-pedal.service cifras-web.service cifras-h
 # o agente nao mexe na rede: pode ligar ja (o pedal pareia sem precisar reiniciar)
 systemctl restart cifras-bt-agent.service 2>/dev/null || true
 systemctl enable avahi-daemon.service 2>/dev/null || true
+# nome da pagina na rede (http://cifras.local, ou o nome escolhido na aba Sistema)
+bash /opt/cifras/nome-local.sh || echo "AVISO: nome da pagina nao configurado; use o IP."
 # o hostapd e iniciado pelo cifras-hotspot.service, nao pelo servico padrao dele
 systemctl disable --now hostapd.service 2>/dev/null || true
 systemctl mask hostapd.service 2>/dev/null || true
@@ -337,7 +338,7 @@ echo "==> [6/6] Pronto!"
 echo
 echo "Cifras ficam em: $PASTA  (no Windows: unidade 'bootfs' -> pasta 'cifras')"
 echo "Depois do reboot o Raspberry cria a rede Wi-Fi \"$(cat /etc/cifras/hotspot-nome 2>/dev/null)\"."
-echo "No celular: conecte nessa rede e abra  http://10.42.0.1"
+echo "No celular: conecte nessa rede e abra  http://$(cat /etc/cifras/nome-local 2>/dev/null || echo cifras).local  (ou http://10.42.0.1)"
 echo "(o SSH passa a ser:  ssh $(logname 2>/dev/null || echo pi)@10.42.0.1  conectado nessa rede)"
 echo "Trocar usuario/senha da pagina: sudo python3 /opt/cifras/cifras-web.py --definir-senha"
 echo "Reinicie com:  sudo reboot"

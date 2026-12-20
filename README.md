@@ -10,6 +10,7 @@ C:\cifras\
 │   ├── cifras-web.py     página web: enviar cifras + conectar o pedal (com login)
 │   ├── pedal-bluetooth.sh
 │   ├── hotspot.sh        liga a rede Wi‑Fi própria do Raspberry (hostapd)
+│   ├── nome-local.sh     nome da página na rede (http://cifras.local)
 │   ├── pacotes\          hostapd do Debian, para instalar sem internet
 │   └── instalar.sh
 ├── cifras\               suas cifras .txt (vai para o cartão SD)
@@ -54,7 +55,7 @@ Raspberry cria essa rede própria (hotspot) e não usa mais o Wi‑Fi de casa.
 
 ## 4. Parear o Cube Turner
 
-Pelo celular: conecte no Wi‑Fi **Cifras**, abra **http://10.42.0.1**, aba **Pedal**.
+Pelo celular: conecte no Wi‑Fi **Cifras**, abra **http://cifras.local** (ou **http://10.42.0.1**), aba **Pedal**.
 Coloque o Cube Turner em **modo de pareamento**, toque em **Procurar pedal** e depois em
 **Conectar** no nome dele. Esse pedal fica salvo e reconecta sozinho sempre que for ligado.
 
@@ -92,7 +93,7 @@ Para voltar, digite `cifras` no terminal (ou reinicie).
 ## Adicionar / remover cifras
 
 **Pela página web (recomendado):** no celular/PC, conecte no Wi‑Fi **Cifras** e acesse
-**http://10.42.0.1** (o rodapé da lista mostra a rede e o endereço), entre com usuário e senha
+**http://cifras.local** ou **http://10.42.0.1** (o rodapé da lista mostra a rede e o endereço), entre com usuário e senha
 e envie os `.txt` na aba **Músicas**. A lista do monitor atualiza sozinha.
 Para corrigir uma cifra, toque em **Editar** ao lado dela (ou dentro dela, ao ver): dá para mudar o
 texto e o nome e tocar em **Salvar** (Ctrl+S no PC). **Escrever uma cifra nova** cria uma cifra do zero.
@@ -102,6 +103,11 @@ Se o celular disser que a rede não tem internet, escolha **manter conectado**
 Trocar a senha da página: `sudo python3 /opt/cifras/cifras-web.py --definir-senha`.
 Trocar a senha do Wi‑Fi: `sudo HOTSPOT_SENHA="nova" bash /boot/firmware/sistema-cifras/instalar.sh`.
 Usar o Wi‑Fi de casa em vez do hotspot: `HOTSPOT = 0` no `cifras.conf` (ou na aba **Ajustes**) e reiniciar.
+Se ao ligar nenhuma rede salva conectar em 1 minuto, o hotspot liga sozinho (no próximo boot ele tenta o Wi‑Fi de novo).
+
+**Nome da página:** `http://cifras.local` vale no Wi‑Fi de casa e na rede **Cifras**. Para usar outro
+nome, aba **Sistema → Endereço da página**. O SSH também usa esse nome: depois de instalar é
+`ssh SEU_USUARIO@cifras.local` (o `raspberrypi.local` deixa de responder).
 
 **Ajustes pela página:** a aba **Ajustes** lista tudo o que dá para mudar no `cifras.conf`
 (orientação da tela, tamanho das letras, margens, negrito, lista circular, tempos do pedal, hotspot, registro de teclas).
@@ -161,6 +167,10 @@ Os arquivos originais ficaram salvos como `config.txt.antes-cifras` e `cmdline.t
 `journalctl -u cifras-hotspot -b` (mostra cada celular que tenta entrar) e confira se
 `HOTSPOT = 0` não está ativo no `cifras.conf`. Senha recusada aparece como
 `AP-STA-POSSIBLE-PSK-MISMATCH`.
+
+**O nome `cifras.local` não abre** – digite com `http://` na frente; se não abrir, desligue os dados
+móveis e a VPN do celular, ou use o IP do rodapé. Alguns roteadores (rede de convidados,
+"isolamento de clientes") bloqueiam nomes `.local`. Confira com `systemctl status avahi-daemon`.
 
 **Ver erros do programa** – `journalctl -u cifras -b`, `journalctl -u cifras-pedal -b`,
 `journalctl -u cifras-web -b` e `journalctl -u cifras-hotspot -b`.

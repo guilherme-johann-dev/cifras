@@ -621,6 +621,41 @@ def wifi_remover(uuid):
 
 
 # ----------------------------------------------------------------------------
+# Nome da pagina na rede (http://cifras.local). Quem aplica e o nome-local.sh:
+# avahi (Wi-Fi de casa, cabo e hotspot) e dnsmasq (hotspot).
+# ----------------------------------------------------------------------------
+NOME_LOCAL_SH = "/opt/cifras/nome-local.sh"
+NOME_LOCAL = "/etc/cifras/nome-local"
+RE_NOME_LOCAL = re.compile(r"[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?")
+
+
+def limpar_nome_local(texto):
+    """'http://Louvor.local/' -> 'louvor'. Retorna None se o nome nao servir."""
+    nome = re.sub(r"^https?://", "", sem_acento(texto).lower()).rstrip("/")
+    if nome.endswith(".local"):
+        nome = nome[:-len(".local")]
+    return nome if RE_NOME_LOCAL.fullmatch(nome) else None
+
+
+def estado_nome_local():
+    """Nome escolhido e o que esta valendo: se outro aparelho da rede ja usa o
+    nome, o avahi muda sozinho (ex.: cifras-2.local)."""
+    cod, out, _ = _rodar(["busctl", "call", "org.freedesktop.Avahi", "/",
+                          "org.freedesktop.Avahi.Server", "GetHostNameFqdn"], 5)
+    m = re.match(r's "([^"]+)"', out) if cod == 0 else None
+    return {"nome": _ler(NOME_LOCAL), "ativo": m.group(1) if m else ""}
+
+
+def trocar_nome_local(texto):
+    """Retorna mensagem de erro ou None."""
+    nome = limpar_nome_local(texto)
+    if not nome:
+        return "Nome invalido: use letras, numeros e hifen, sem espacos (ate 32)."
+    cod, _, err = _rodar(["/bin/bash", NOME_LOCAL_SH, nome], 30)
+    return None if cod == 0 else "Nao consegui trocar o nome: %s" % (err or "erro desconhecido")
+
+
+# ----------------------------------------------------------------------------
 # Atualizacao pela internet (atualizar.sh roda numa unidade separada do systemd,
 # para continuar rodando quando esta pagina for reiniciada no fim).
 # ----------------------------------------------------------------------------
@@ -716,7 +751,9 @@ AJUSTES = [
      "desc": "Segurando o botão na lista, anda uma cifra a cada X ms (menor = mais rápido)."},
     {"chave": "HOTSPOT", "padrao": 1, "min": 0, "max": 1, "tipo": "bool", "reboot": True,
      "grupo": "Rede", "titulo": "Criar a rede Wi-Fi própria (hotspot)",
-     "desc": "Desligado, o Raspberry usa o Wi-Fi de casa e a rede \"Cifras\" some. Vale a partir do próximo boot."},
+     "desc": "Desligado, o Raspberry usa o Wi-Fi de casa e a rede \"Cifras\" some. "
+             "Se ao ligar nenhum Wi-Fi salvo conectar em 1 minuto, a rede \"Cifras\" volta sozinha. "
+             "Vale a partir do próximo boot."},
     {"chave": "DEBUG_TECLAS", "padrao": 0, "min": 0, "max": 1, "tipo": "bool",
      "grupo": "Avançado", "titulo": "Registrar teclas do pedal",
      "desc": "Grava cada tecla recebida no log (journalctl -u cifras -f). Só para diagnóstico."},
@@ -937,6 +974,17 @@ PAGINA_PRINCIPAL = """<!doctype html><html lang="pt-BR"><head><meta charset="utf
 <div class="botoes"><button type="submit" id="wfSalvar">Salvar rede</button></div>
 </form>
 </div>
+<div class="cartao"><h2>Endereço da página</h2>
+<p class="dica">Abra a página por um nome, sem precisar do IP. Vale no Wi-Fi de casa e na rede "Cifras".
+O endereço com o IP continua funcionando.</p>
+<p>Endereço atual: <a id="nmAtual"></a></p>
+<form id="nmForm" class="form">
+<label for="nmNome">Nome (letras, números e hífen; o <b>.local</b> entra sozinho)</label>
+<input type="text" id="nmNome" maxlength="50" placeholder="cifras" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+<p id="nmMsg" class="msg" hidden></p>
+<div class="botoes"><button type="submit" id="nmSalvar">Salvar nome</button></div>
+</form>
+</div>
 <div class="cartao"><h2>Atualizar o sistema</h2>
 <p id="atVersao" class="dica"></p>
 <p class="dica">Baixa a versão mais nova do GitHub. O Raspberry desliga a rede "Cifras", conecta no Wi-Fi de casa,
@@ -1143,7 +1191,7 @@ function aba(qual){
   });
   clearInterval(btTimer); btTimer = null;
   if (qual === 'pedal') { btAtualizar(); btTimer = setInterval(btAtualizar, 2000); }
-  if (qual === 'sistema') { wfCarregar(); atEstado(); btTimer = setInterval(atEstado, 3000); }
+  if (qual === 'sistema') { wfCarregar(); nmCarregar(); atEstado(); btTimer = setInterval(atEstado, 3000); }
   if (qual === 'ajustes' && !ajPendentes().length) ajCarregar();
   try { history.replaceState(null, '', qual === 'cifras' ? '#' : '#' + qual); } catch (e) {}
 }
@@ -1294,7 +1342,7 @@ async function ajAplicar(){
   if (erro) { ajMsg(erro, false); return; }
   var hs = ajCampos.HOTSPOT;
   if (hs && hs.a.valor === 1 && valores.HOTSPOT === 0 &&
-      !confirm('Desligar a rede Wi-Fi própria? Depois de reiniciar, o Raspberry só será acessível pelo Wi-Fi de casa (se estiver configurado).')) return;
+      !confirm('Desligar a rede Wi-Fi própria? Depois de reiniciar, o Raspberry usa o Wi-Fi de casa. Se nenhuma rede salva conectar em 1 minuto, a rede própria liga de novo.')) return;
   var reboot = ajDados.some(function(a){ return a.reboot && valores[a.chave] !== a.valor; });
   $('ajAplicar').disabled = true; ajMsg('Salvando...');
   try {
@@ -1364,6 +1412,32 @@ $('wfForm').onsubmit = async function(ev){
   } catch (e) { if (e.message !== 'login') caixaMsg('wfMsg', 'Falha ao falar com o Raspberry.', false); }
   $('wfSalvar').disabled = false;
   wfCarregar();
+};
+
+/* ---------- Nome da pagina (cifras.local) ---------- */
+function nmMostrar(e){
+  var end = e.ativo || (e.nome ? e.nome + '.local' : ''), a = $('nmAtual');
+  a.textContent = end ? 'http://' + end : 'só pelo IP';
+  if (end) a.href = 'http://' + end; else a.removeAttribute('href');
+  $('nmNome').value = e.nome;
+  return end;
+}
+async function nmCarregar(){
+  try { var r = await api('/api/nome'); if (r.ok) nmMostrar(await r.json()); } catch (e) {}
+}
+$('nmForm').onsubmit = async function(ev){
+  ev.preventDefault();
+  $('nmSalvar').disabled = true; caixaMsg('nmMsg', 'Salvando...');
+  try {
+    var r = await api('/api/nome', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                    body: JSON.stringify({nome: $('nmNome').value})});
+    if (r.ok) {
+      var e = await r.json(), end = nmMostrar(e);
+      caixaMsg('nmMsg', 'Pronto! Abra http://' + end + ' (vai pedir usuário e senha de novo).' +
+        (e.ativo && e.ativo !== e.nome + '.local' ? ' Outro aparelho da rede já usa "' + e.nome + '", por isso o nome mudou.' : ''), true);
+    } else caixaMsg('nmMsg', await r.text(), false);
+  } catch (e) { if (e.message !== 'login') caixaMsg('nmMsg', 'Falha ao falar com o Raspberry.', false); }
+  $('nmSalvar').disabled = false;
 };
 
 /* ---------- Atualizar pela internet ---------- */
@@ -1566,6 +1640,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.responder(200, json.dumps({"redes": wifi_salvos()}), "application/json")
             except OSError as e:
                 return self.responder(500, "Erro no NetworkManager: %s" % e, "text/plain; charset=utf-8")
+        if rota == "/api/nome":
+            return self.responder(200, json.dumps(estado_nome_local()), "application/json")
         if rota == "/api/atualizar":
             return self.responder(200, json.dumps(estado_atualizacao()), "application/json")
         self.responder(404, "nao encontrado", "text/plain; charset=utf-8")
@@ -1657,6 +1733,16 @@ class Handler(BaseHTTPRequestHandler):
             if erro:
                 return self.responder(400, erro, "text/plain; charset=utf-8")
             return self.responder(200, "ok", "text/plain; charset=utf-8")
+
+        if rota == "/api/nome":
+            try:
+                nome = str(json.loads((self.ler_corpo(4096) or b"").decode("utf-8")).get("nome", ""))
+            except (ValueError, UnicodeDecodeError, AttributeError):
+                return self.responder(400, "dados invalidos", "text/plain; charset=utf-8")
+            erro = trocar_nome_local(nome)
+            if erro:
+                return self.responder(400, erro, "text/plain; charset=utf-8")
+            return self.responder(200, json.dumps(estado_nome_local()), "application/json")
 
         if rota == "/api/atualizar":
             erro = iniciar_atualizacao()

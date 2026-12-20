@@ -202,14 +202,14 @@ no `cifras.conf` se precisar). O Cube Turner não tem "segurar".
 ## Parte 7 – Enviar cifras pela página web (celular ou PC)
 
 O Raspberry cria a própria rede Wi‑Fi – não precisa de roteador nem de internet.
-O rodapé da lista mostra o nome da rede e o endereço: `Wi-Fi "Cifras" -> http://10.42.0.1`.
+O rodapé da lista mostra o nome da rede e o endereço: `Wi-Fi "Cifras" -> http://cifras.local (ou 10.42.0.1)`.
 
 1. No celular, vá em **Configurações → Wi‑Fi** e conecte na rede **Cifras**
    (senha definida na instalação).
    - Se o celular avisar *"Esta rede não tem acesso à internet"*, escolha
      **Manter conectado / Usar esta rede assim mesmo**. Se a página não abrir,
      desligue os **dados móveis** enquanto usa.
-2. Abra o navegador e acesse **http://10.42.0.1** (ou **http://cifras.local**).
+2. Abra o navegador e acesse **http://cifras.local** (ou **http://10.42.0.1**).
 3. Entre com o usuário e a senha definidos na instalação.
 4. Na aba **Músicas**, toque em **"Toque para escolher arquivos .txt"** (ou arraste os arquivos, no PC).
    Pode mandar vários de uma vez.
@@ -217,6 +217,10 @@ O rodapé da lista mostra o nome da rede e o endereço: `Wi-Fi "Cifras" -> http:
 
 Na página também dá para **buscar**, **ver** (toque no nome) e **apagar** cifras.
 Se enviar um arquivo com o mesmo nome de um existente, ele pergunta se quer substituir.
+
+**Trocar o nome da página:** aba **Sistema → Endereço da página** (ex.: `louvor` → **http://louvor.local**).
+Vale na hora, na rede **Cifras** e no Wi‑Fi de casa; o IP continua funcionando. O endereço do SSH muda junto
+(`ssh pi@louvor.local`).
 
 **Trocar usuário/senha da página:** via SSH, rode
 `sudo python3 /opt/cifras/cifras-web.py --definir-senha`
@@ -228,6 +232,8 @@ Se enviar um arquivo com o mesmo nome de um existente, ele pergunta se quer subs
 
 **Voltar a usar o Wi‑Fi de casa** (ex.: para ter internet): no cartão, em `bootfs\cifras\cifras.conf`,
 apague o `#` da linha `HOTSPOT = 0` e reinicie. Para o hotspot voltar, coloque o `#` de novo.
+Se ao ligar nenhuma rede salva conectar em 1 minuto (senha errada, roteador longe…), a rede **Cifras** liga sozinha
+e você continua acessando a página. No próximo boot ele tenta o Wi‑Fi de casa de novo.
 
 ---
 
